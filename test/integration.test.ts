@@ -46,6 +46,33 @@ Host server2
       expect(bookmarks[1].port).toBe(2222)
     })
 
+    it('maps RemoteForward listeners to the remote side and destinations to the local side', () => {
+      fs.writeFileSync(testConfigPath, `
+Host relay
+    RemoteForward 9000 localhost:3000
+    RemoteForward 192.0.2.10:4400 dev.internal:44
+`)
+
+      const [bookmark] = loadAndConvert({ configPath: testConfigPath, includeDefaultPaths: false })
+
+      expect(bookmark.sshTunnels).toMatchObject([
+        {
+          sshTunnel: 'forwardRemoteToLocal',
+          sshTunnelRemoteHost: '127.0.0.1',
+          sshTunnelRemotePort: 9000,
+          sshTunnelLocalHost: 'localhost',
+          sshTunnelLocalPort: 3000
+        },
+        {
+          sshTunnel: 'forwardRemoteToLocal',
+          sshTunnelRemoteHost: '192.0.2.10',
+          sshTunnelRemotePort: 4400,
+          sshTunnelLocalHost: 'dev.internal',
+          sshTunnelLocalPort: 44
+        }
+      ])
+    })
+
     it('should use defaultUsername when not provided in config', () => {
       const configContent = `
 Host server1
