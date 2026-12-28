@@ -280,10 +280,10 @@ export function sshConfigHostToBookmark (
       bookmark.sshTunnels.push({
         id: generateId(),
         sshTunnel: 'forwardRemoteToLocal',
-        sshTunnelLocalHost: forward.bindAddress ?? '127.0.0.1',
-        sshTunnelLocalPort: forward.port,
-        sshTunnelRemoteHost: forward.host,
-        sshTunnelRemotePort: forward.hostPort
+        sshTunnelRemoteHost: forward.bindAddress ?? '127.0.0.1',
+        sshTunnelRemotePort: forward.port,
+        sshTunnelLocalHost: forward.host,
+        sshTunnelLocalPort: forward.hostPort
       })
     }
   }
