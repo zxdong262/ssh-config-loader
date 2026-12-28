@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import {
   getResolvedConfig, loadAndConvert, loadSshConfigFromFile, resolveHost,
@@ -72,6 +73,10 @@ describe('reading configuration files', () => {
     expect(b.description).toContain('other=10ms')
   })
 
+  it('preserves significant leading zeros in HostKeyAlias tokens', () => {
+    expect(convert('Host foo\n HostKeyAlias 0007\n IdentityFile /keys/%k')[0].privateKeyPath).toBe('/keys/0007')
+  })
+
   it('keeps the parser output in declaration order and safe to pass over IPC', () => {
     const file = write('ordered', 'Host before\nHost dev-* !dev-no\n User dev\nHost dev-no dev-yes\nHost before\n Port 4422')
     const config = structuredClone(loadSshConfigFromFile(file))
@@ -126,6 +131,29 @@ describe('reading configuration files', () => {
     expect(convert('Include ${HOME}/.ssh/aliases')[0].username).toBe('shared')
     write('.ssh/loop', 'Include %n')
     expect(() => convert('Host loop\n Include %n')).toThrow(/Recursive/)
+  })
+
+  it('expands the last jump alias and uses the correct hostname at each phase', () => {
+    const hash = (host: string, port: number) => createHash('sha1')
+      .update(hostname() + host + String(port) + 'opsRelay').digest('hex')
+    write('.ssh/' + hash('BackEnd.Test', 22), 'Port 2345')
+    write('.ssh/Relay', 'IdentityFile /keys/%n/%h/%k/%j/%C')
+    const [b] = convert([
+      'Host EXAMPLE', ' HostName BackEnd.Test', ' User ops',
+      ' ProxyJump first,guest@Relay:2022', ' Include %C %j'
+    ].join('\n'))
+    expect(b.port).toBe(2345)
+    expect(b.privateKeyPath).toBe('/keys/EXAMPLE/backend.test/EXAMPLE/Relay/' + hash('backend.test', 2345))
+  })
+
+  it.each([
+    ['ssh://guest@Relay:2345/', 'Relay'],
+    ['guest@[::1]:2345', '::1'],
+    ['guest@relay-%n:2345', 'relay-%n'],
+    ['NoNe', '']
+  ])('uses the host portion of %s in jump path tokens', (proxy, expected) => {
+    const [b] = convert('Host target\n ProxyJump ' + proxy + '\n IdentityFile key-%j')
+    expect(b.privateKeyPath).toBe('key-' + expected)
   })
 
   it('respects Match boundaries, quoted arguments, comments and case-sensitive users', () => {

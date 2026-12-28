@@ -133,7 +133,10 @@ export function setOption (host: SshConfigHost, key: string, args: string[], ori
     default:
       host.extraOptions ??= {}
       if (!Object.hasOwn(host.extraOptions, key)) {
-        host.extraOptions = { ...host.extraOptions, [key]: integer(value) ?? value }
+        const number = integer(value)
+        // Preserve significant leading zeros in names such as HostKeyAlias.
+        const parsed = number != null && String(number) === value ? number : value
+        host.extraOptions = { ...host.extraOptions, [key]: parsed }
       }
   }
 }

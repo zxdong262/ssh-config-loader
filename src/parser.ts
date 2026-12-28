@@ -149,7 +149,7 @@ export function readConfig (options: LoadSshConfigOptions & ToBookmarkOptions): 
         if (patterns?.includes(name) === true) declared = true
         for (const entry of entries) {
           if (typeof entry === 'string') {
-            const expanded = address(result, options).expandPath(entry)
+            const expanded = address(result, options, 'include').expandPath(entry)
             if (expanded == null || expanded === '') continue
             for (const file of includeFiles(expanded)) visit(read(file, []))
           } else if (Array.isArray(entry)) visit(entry)

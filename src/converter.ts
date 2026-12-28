@@ -1,7 +1,6 @@
 import * as fs from 'node:fs'
 import * as os from 'node:os'
-import { address, localUser } from './expansion.js'
-import { portNumber } from './options.js'
+import { address, localUser, parseJump } from './expansion.js'
 import { getResolvedConfig, isWildcardPattern } from './resolver.js'
 import type { SshConfigHost, ElectermBookmarkSsh, ToBookmarkOptions } from './types.js'
 
@@ -65,16 +64,6 @@ function endpoint (config: SshConfigHost, options: ToBookmarkOptions): ElectermB
   if (config.identitiesOnly != null) result.identitiesOnly = enabled(config.identitiesOnly)
   else if (config.identityFileList != null) result.identitiesOnly = false
   return result
-}
-
-function parseJump (value: string): { alias: string, user?: string, port?: number } {
-  const uri = /^ssh:\/\//i.test(value)
-  const authority = uri ? value.slice(6).replace(/\/$/, '') : value
-  const match = /^(?:([^:\s/]+)@)?(?:\[([^\]\s]+)\]|([^@:\s/[\]]+))(?::(\d+))?$/.exec(authority)
-  const port = match?.[4] == null ? undefined : portNumber(match[4])
-  if (match == null || (match[4] != null && port == null)) throw new Error('Invalid ProxyJump target')
-  const user = uri && match[1] != null ? decodeURIComponent(match[1]) : match[1]
-  return { alias: match[2] ?? match[3], user, port }
 }
 
 function jumpHosts (

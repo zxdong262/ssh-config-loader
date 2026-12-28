@@ -1,12 +1,23 @@
 import * as os from 'node:os'
 import { createHash } from 'node:crypto'
+import { portNumber } from './options.js'
 import type { SshConfigHost, ToBookmarkOptions } from './types.js'
 
 export function localUser (): string {
   return process.env.USER ?? process.env.USERNAME ?? os.userInfo().username
 }
 
-export function address (config: SshConfigHost, options: ToBookmarkOptions): {
+export function parseJump (value: string): { alias: string, user?: string, port?: number } {
+  const uri = /^ssh:\/\//i.test(value)
+  const authority = uri ? value.slice(6).replace(/\/$/, '') : value
+  const match = /^(?:([^:\s/]+)@)?(?:\[([^\]\s]+)\]|([^@:\s/[\]]+))(?::(\d+))?$/.exec(authority)
+  const port = match?.[4] == null ? undefined : portNumber(match[4])
+  if (match == null || (match[4] != null && port == null)) throw new Error('Invalid ProxyJump target')
+  const user = uri && match[1] != null ? decodeURIComponent(match[1]) : match[1]
+  return { alias: match[2] ?? match[3], user, port }
+}
+
+export function address (config: SshConfigHost, options: ToBookmarkOptions, phase: 'include' | 'final' = 'final'): {
   host: string
   port: number
   username: string
@@ -19,22 +30,26 @@ export function address (config: SshConfigHost, options: ToBookmarkOptions): {
   // Preserve the empty bookmark username when login is deferred. OpenSSH
   // still has a username for substitutions and Match user at import time.
   const remoteUser = username === '' ? localUser() : username
-  const jump = config.proxyJumpList?.join(',') ?? config.proxyJump ?? ''
+  const jump = (config.proxyJumpList ?? config.proxyJump?.split(','))?.at(-1)?.trim()
+  // Includes expand while parsing, before OpenSSH normalizes the final
+  // hostname. The key alias defaults to the original alias at login.
+  const effectiveHost = phase === 'include' ? host : host.toLowerCase()
+  const keyAlias = config.extraOptions?.hostkeyalias
   const tokens: Record<string, string> = {
     '%': '%',
-    h: host,
+    h: effectiveHost,
     n: config.host,
     p: String(port),
     r: remoteUser,
     d: os.homedir(),
-    j: /^none$/i.test(jump) ? '' : jump,
-    k: String(config.extraOptions?.hostkeyalias ?? config.host),
+    get j () { return jump == null || /^none$/i.test(jump) ? '' : parseJump(jump).alias },
+    k: keyAlias == null ? (phase === 'include' ? host : config.host) : String(keyAlias).toLowerCase(),
     get u () { return localUser() },
     get l () { return os.hostname() },
     get L () { return os.hostname().split('.')[0] },
     get i () { return String(process.getuid?.() ?? -1) },
     get C () {
-      return createHash('sha1').update(os.hostname() + host + String(port) + remoteUser + tokens.j).digest('hex')
+      return createHash('sha1').update(os.hostname() + effectiveHost + String(port) + remoteUser + tokens.j).digest('hex')
     }
   }
   function expand (text: string): string {
