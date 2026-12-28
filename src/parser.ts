@@ -1,8 +1,8 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as os from 'node:os'
-import { globSync } from 'tinyglobby'
-import { address, localUser } from './expansion.js'
+import { Minimatch } from 'minimatch'
+import { address, effectiveUser, localUser } from './expansion.js'
 import { argumentsOf, setOption } from './options.js'
 import { combine, matchesAny, isWildcardPattern } from './resolver.js'
 import type { SshConfig, SshConfigHost, LoadSshConfigOptions, ToBookmarkOptions } from './types.js'
@@ -18,35 +18,42 @@ function expandHome (file: string): string {
 }
 
 function includeFiles (pattern: string): string[] {
-  const cwd = path.dirname(getDefaultConfigPath())
-  const file = path.resolve(cwd, expandHome(pattern))
-  if (!isWildcardPattern(pattern) && !pattern.includes('[')) {
-    return fs.statSync(file, { throwIfNoEntry: false })?.isFile() === true ? [file] : []
+  const search = pattern.split('/').join(path.sep)
+  if (search.endsWith(path.sep)) return []
+  const root = path.parse(search).root
+  const parts = search.slice(root.length).split(path.sep)
+  let paths = [root === '' ? path.dirname(getDefaultConfigPath()) : root]
+  if (root === '' && parts[0] === '~') {
+    paths = [os.homedir()]
+    parts.shift()
   }
-  // tinyglobby interprets a leading ! as exclusion, even for absolute
-  // patterns once normalized relative to cwd. SSH treats it as a filename.
-  const search = path.relative(cwd, file).split(path.sep).join('/')
-  if (search === '') return []
-  return globSync(search.replace(/^!/, '\\!'), {
-    cwd,
-    absolute: true,
-    expandDirectories: false,
-    globstar: false,
-    extglob: false,
-    braceExpansion: false
-  }).sort()
+  // SSH expands one path component at a time. Only a leading literal dot
+  // matches hidden entries. A leading ! outside brackets is a filename.
+  for (const part of parts) {
+    if (!isWildcardPattern(part) && !part.includes('[')) {
+      paths = paths.map(dir => path.join(dir, part))
+      continue
+    }
+    const matcher = new Minimatch(part, {
+      nobrace: true, noext: true, noglobstar: true, nonegate: true, nocomment: true
+    })
+    paths = paths.flatMap(dir => {
+      if (fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() !== true) return []
+      return fs.readdirSync(dir).filter(name => matcher.match(name)).map(name => path.join(dir, name))
+    })
+  }
+  return paths.filter(file => fs.statSync(file, { throwIfNoEntry: false })?.isFile()).sort()
 }
 
 // Match never runs shell commands or performs network lookups. An unsupported
 // condition disables its block until the next Host or Match.
 function matchCriteria (args: string[], alias: string, host: SshConfigHost, defaultUser?: string): boolean {
   if (args.length === 1 && args[0].toLowerCase() === 'all') return true
-  const user = localUser()
   const fields: Record<string, string> = {
     host: (host.hostName ?? alias).replace(/%[%h]/g, token => token === '%%' ? '%' : alias),
     originalhost: alias,
-    user: host.user ?? defaultUser ?? user,
-    localuser: user
+    user: effectiveUser(host.user ?? defaultUser),
+    localuser: localUser()
   }
   for (let i = 0; i < args.length; i++) {
     const negative = args[i].startsWith('!')

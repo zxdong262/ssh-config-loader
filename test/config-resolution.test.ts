@@ -123,6 +123,25 @@ describe('reading configuration files', () => {
     expect(convert('Host dest\n Include ~/.ssh/%j\n Port 2201')[0].port).toBe(2201)
   })
 
+  it('requires a literal dot for hidden files and directories in Include globs', () => {
+    mkdirSync(join(dir, '.ssh', '.hidden'))
+    write('.ssh/.hidden/old.conf', 'User ignored')
+    write('.ssh/.disabled.conf', 'User disabled')
+    write('.ssh/prod.conf', 'User prod')
+    const [b] = convert('Host dest\n Include [!0-9]*/*.conf [!0-9]*.conf')
+    expect(b.username).toBe('prod')
+    expect(convert('Host dest\n Include .*.conf')[0].username).toBe('disabled')
+  })
+
+  it('uses bracket expressions exclusively as character classes in Include globs', () => {
+    write('.ssh/1.conf', 'Port 2345')
+    write('.ssh/2.conf', 'User team')
+    write('.ssh/[12].conf', 'IdentityFile unintended')
+    const [b] = convert('Host dest\n Include [12].conf')
+    expect(b).toMatchObject({ port: 2345, username: 'team' })
+    expect(b.privateKeyPath).toBeUndefined()
+  })
+
   it('preserves HostKeyAlias case while expanding includes and normalizes it for key files', () => {
     write('.ssh/Custom-profile.conf', 'Port 1234')
     const [b] = convert('Host dest\n HostKeyAlias Custom\n Include %k-*.conf\n IdentityFile /keys/%k')
@@ -308,6 +327,9 @@ describe('bookmark conversion', () => {
     ].join('\n'))
     const options = { configPath, includeDefaultPaths: false, readIdentityFiles: false }
     expect(loadAndConvert(options)[0]).toMatchObject({ port: 3333, privateKeyPath: '/keys/local-user' })
+    expect(loadAndConvert({ ...options, defaultUsername: '' })[0]).toMatchObject({
+      username: '', port: 3333, privateKeyPath: '/keys/local-user'
+    })
     expect(loadAndConvert({ ...options, defaultUsername: 'fallback' })[0]).toMatchObject({
       username: 'fallback', port: 2222, privateKeyPath: '/keys/fallback'
     })

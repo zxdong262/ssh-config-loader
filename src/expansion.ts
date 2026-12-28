@@ -7,6 +7,12 @@ export function localUser (): string {
   return process.env.USER ?? process.env.USERNAME ?? os.userInfo().username
 }
 
+// An empty bookmark username defers login, but SSH still has a user for
+// substitutions, matching and identifying each hop at import time.
+export function effectiveUser (username?: string): string {
+  return username == null || username === '' ? localUser() : username
+}
+
 export function parseJump (value: string): { alias: string, user?: string, port?: number } {
   const uri = /^ssh:\/\//i.test(value)
   const authority = uri ? value.slice(6).replace(/\/$/, '') : value
@@ -27,9 +33,7 @@ export function address (config: SshConfigHost, options: ToBookmarkOptions, phas
   const host = (config.hostName ?? config.host).replace(/%[%h]/g, t => t === '%%' ? '%' : config.host)
   const port = config.port ?? options.defaultPort ?? 22
   const username = config.user ?? options.defaultUsername ?? ''
-  // Preserve the empty bookmark username when login is deferred. OpenSSH
-  // still has a username for substitutions and Match user at import time.
-  const remoteUser = username === '' ? localUser() : username
+  const remoteUser = effectiveUser(username)
   const jump = (config.proxyJumpList ?? config.proxyJump?.split(','))?.at(-1)?.trim()
   // Includes expand while parsing, before OpenSSH normalizes the final
   // hostname. The key alias defaults to the original alias at login.

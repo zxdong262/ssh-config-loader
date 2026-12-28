@@ -1,6 +1,6 @@
 import * as fs from 'node:fs'
 import * as os from 'node:os'
-import { address, localUser, parseJump } from './expansion.js'
+import { address, effectiveUser, parseJump } from './expansion.js'
 import { getResolvedConfig, isWildcardPattern } from './resolver.js'
 import type { SshConfigHost, ElectermBookmarkSsh, ToBookmarkOptions } from './types.js'
 
@@ -74,7 +74,7 @@ function jumpHosts (
   const route: NonNullable<ElectermBookmarkSsh['connectionHoppings']> = []
   function endpointId (config: SshConfigHost): string {
     const { username, port } = address(config, options)
-    return JSON.stringify([config.host, username === '' ? localUser() : username, port])
+    return JSON.stringify([config.host, effectiveUser(username), port])
   }
   const visited = new Set([endpointId(target)])
   let current = target
