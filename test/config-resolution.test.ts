@@ -485,6 +485,17 @@ describe('bookmark conversion', () => {
     expect(b.description).toBeUndefined()
   })
 
+  it('treats only a bare ProxyCommand none as disabled', () => {
+    const [a, b, c] = convert([
+      'Host a', ' ProxyCommand none # note',
+      'Host b', ' ProxyCommand "none"',
+      'Host c', ' ProxyCommand = NoNe  '
+    ].join('\n'))
+    expect(a.description).toBe('Proxy: none # note')
+    expect(b.description).toBe('Proxy: "none"')
+    expect(c.description).toBeUndefined()
+  })
+
   it('keeps public key paths and agent settings separate from forwarding', () => {
     const [b] = convert('Host target\n IdentityFile signer.pub\n IdentityAgent /agent\n IdentitiesOnly yes\n ForwardAgent no')
     expect(b).toMatchObject({

@@ -117,7 +117,8 @@ export function setOption (host: SshConfigHost, key: string, args: string[], ori
       ;(host.certificateFileList ??= []).push(value)
       break
     case 'proxycommand':
-      host.proxyCommand = /^none$/i.test(value) ? 'none' : original.trim()
+      // Preserve shell syntax. Only an unquoted, standalone none disables it.
+      host.proxyCommand = original.trim()
       break
     case 'proxyjump':
       host.proxyJumpList = value.split(',').map(s => s.trim())
