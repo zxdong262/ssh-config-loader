@@ -13,6 +13,8 @@ export interface SshConfigHost {
   certificateFile?: string
   certificateFileList?: string[]
   proxyCommand?: string
+  /** First command in a template if an earlier ProxyJump none prevents its jump. */
+  fallbackProxyCommand?: string
   proxyJump?: string
   proxyJumpList?: string[]
   forwardAgent?: string

@@ -91,6 +91,17 @@ function section (): Section {
   return { entries: [] }
 }
 
+function template (pattern: string, entries: SshConfigHost[]): SshConfigHost {
+  const result = combine(pattern, entries)
+  // A prior matching section may disable jumps while allowing commands.
+  // Retain that alternative for lookups after serialization.
+  if (result.proxyJump != null && !/^none$/i.test(result.proxyJump)) {
+    const fallback = entries.find(entry => entry.proxyCommand != null)?.proxyCommand
+    if (fallback != null) result.fallbackProxyCommand = fallback
+  }
+  return result
+}
+
 /** Retain the file sections for jump aliases without a literal Host entry. */
 export function readConfig (options: LoadSshConfigOptions & ToBookmarkOptions): {
   config: SshConfig
@@ -202,7 +213,7 @@ export function readConfig (options: LoadSshConfigOptions & ToBookmarkOptions): 
             const direct = entries.filter((e): e is SshConfigHost => typeof e !== 'string' && !Array.isArray(e))
             // Earlier global options precede this pattern even after the
             // parsed list is serialized. Later defaults are applied at lookup.
-            hosts.push({ ...combine(pattern, [...globals, ...direct]), excludePatterns })
+            hosts.push({ ...template(pattern, [...globals, ...direct]), excludePatterns })
           } else if (!seen.has(pattern)) {
             seen.add(pattern)
             const { declared, result } = resolve(pattern)
@@ -219,7 +230,7 @@ export function readConfig (options: LoadSshConfigOptions & ToBookmarkOptions): 
   for (const doc of documents) collect(doc)
 
   return {
-    config: { hosts, configPath, defaults: globals.length > 0 ? combine('*', globals) : undefined },
+    config: { hosts, configPath, defaults: globals.length > 0 ? template('*', globals) : undefined },
     resolve: (alias, user, port, previousJump) => resolve(alias, user, port, previousJump).result
   }
 }

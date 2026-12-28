@@ -73,7 +73,7 @@ export function combine (name: string, sources: SshConfigHost[]): SshConfigHost 
   for (const source of sources) {
     const {
       host, excludePatterns, identityFileList, identityFile, certificateFileList, certificateFile,
-      extraOptions, proxyCommand, proxyJump, proxyJumpList, localForward, remoteForward,
+      extraOptions, proxyCommand, fallbackProxyCommand, proxyJump, proxyJumpList, localForward, remoteForward,
       dynamicForward, remoteDynamicForward, ...scalars
     } = source
     for (const [key, value] of Object.entries(scalars)) {
@@ -82,8 +82,10 @@ export function combine (name: string, sources: SshConfigHost[]): SshConfigHost 
     if (extraOptions != null) result.extraOptions = { ...extraOptions, ...result.extraOptions }
     if (result.proxyCommand == null) {
       // ProxyJump none prevents another jump, but allows a later command.
-      if (proxyCommand != null && (result.proxyJump == null || /^none$/i.test(result.proxyJump))) {
-        result.proxyCommand = proxyCommand
+      const jumpsDisabled = result.proxyJump != null && /^none$/i.test(result.proxyJump)
+      const command = proxyCommand ?? (jumpsDisabled ? fallbackProxyCommand : undefined)
+      if (command != null && (result.proxyJump == null || jumpsDisabled)) {
+        result.proxyCommand = command
         delete result.proxyJump
         delete result.proxyJumpList
       } else if (result.proxyJump == null && (proxyJump != null || proxyJumpList != null)) {

@@ -643,6 +643,21 @@ describe('bookmark conversion', () => {
     expect(b.connectionHoppings).toBeUndefined()
   })
 
+  it.each(['*-eu', '*'])('retains a command after a disabled jump in serialized Host %s', rule => {
+    const configPath = write('routes', [
+      'Host target', ' ProxyJump relay-eu', 'Host relay-*', ' ProxyJump none',
+      'Host ' + rule, ' ProxyJump other', ' ProxyCommand example %h %p', ' ProxyCommand ignored'
+    ].join('\n'))
+    const config = structuredClone(loadSshConfigFromFile(configPath))
+    expect(getResolvedConfig(config.hosts, 'relay-eu', config.defaults)?.proxyCommand).toBe('example %h %p')
+    expect(getResolvedConfig(config.hosts, 'other-eu', config.defaults)?.proxyJump).toBe('other')
+    expect(getResolvedConfig(config.hosts, 'other-eu', config.defaults)?.proxyCommand).toBeUndefined()
+    const manual = sshConfigHostToBookmark(config.hosts[0], { ...config, readIdentityFiles: false })
+    const [direct] = loadAndConvert({ configPath, includeDefaultPaths: false, readIdentityFiles: false })
+    expect(manual.description).toBe('Proxy (relay-eu): example %h %p')
+    expect(manual.description).toBe(direct.description)
+  })
+
   it('keeps public key paths and agent settings separate from forwarding', () => {
     const [b] = convert('Host target\n IdentityFile signer.pub\n IdentityAgent /agent\n IdentitiesOnly yes\n ForwardAgent no')
     expect(b).toMatchObject({
