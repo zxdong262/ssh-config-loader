@@ -33,6 +33,7 @@ function enabled (value?: string): boolean {
 function endpoint (config: SshConfigHost, options: ToBookmarkOptions): ElectermBookmarkSsh {
   const { host, port, username, expandPath } = address(config, options)
   const result: ElectermBookmarkSsh = { type: 'ssh', host, port, username, authType: 'privateKey' }
+  if (config.compress != null) result.compress = enabled(config.compress) ? ['zlib@openssh.com', 'none'] : ['none']
   const paths = (names: string[] = []): string[] => names.map(expandPath)
     .filter((f): f is string => f != null && f !== 'none' && f !== '')
   const files = paths(config.identityFileList)
@@ -175,7 +176,6 @@ export function sshConfigHostToBookmark (
   if (config.serverAliveInterval != null) bookmark.keepaliveInterval = config.serverAliveInterval * 1000
   if (config.serverAliveCountMax != null) bookmark.keepaliveCountMax = config.serverAliveCountMax
   if (config.connectTimeout != null) bookmark.readyTimeout = config.connectTimeout * 1000
-  if (config.compress != null) bookmark.compress = enabled(config.compress) ? ['zlib@openssh.com', 'none'] : ['none']
 
   const details: string[] = []
   if (bookmark.host !== config.host) details.push('SSH to ' + bookmark.host)
@@ -186,6 +186,8 @@ export function sshConfigHostToBookmark (
     // Electerm otherwise tries to discover signing keys on the previous
     // server. OpenSSH uses the client's identities at every endpoint.
     for (const hop of [...hops.slice(1), bookmark]) {
+      // Only the initial connection can prompt for a missing username.
+      hop.username = effectiveUser(hop.username)
       if (hop.identityFiles == null && hop.privateKey == null && hop.privateKeyPath == null) {
         hop.identityFiles = ['id_rsa', 'id_ecdsa', 'id_ecdsa_sk', 'id_ed25519', 'id_ed25519_sk', 'id_mldsa44_ed25519']
           .map(name => '~/.ssh/' + name)

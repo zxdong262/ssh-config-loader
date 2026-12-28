@@ -98,7 +98,7 @@ Convert a single SSH config host to electerm bookmark.
 
 Include paths, identities, certificates and agent sockets can use OpenSSH path tokens and `${NAME}` variables. An unset variable skips that path. A standalone agent variable stays live for connection time. Host-dependent includes apply to known aliases and jump hosts. Declare aliases in the main file or in a static include so the loader can discover them.
 
-Each jump has its own agent settings. Downstream endpoints without an explicit identity use the client's standard SSH identity paths. `IdentityFile none` suppresses those defaults.
+Each jump has its own agent and compression settings. Only the first connection can prompt for a username. Later hops and the destination use the local username if no user or default was specified. Downstream endpoints without an explicit identity use the client's standard SSH identity paths. `IdentityFile none` suppresses those defaults.
 
 Use trusted configuration files. By default conversion can embed a readable single private key and certificate contents in a bookmark. Avoid logging the result. Pass `readIdentityFiles: false` to keep paths without reading those files. Multiple identities remain ordered paths. In path-only mode the bookmark can store one certificate path. `loadSshConfig` only reads configuration files.
 

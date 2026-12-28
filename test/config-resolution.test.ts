@@ -304,6 +304,27 @@ describe('bookmark conversion', () => {
     expect(b.connectionHoppings).toMatchObject([{ host: 'gateway', username: '' }])
   })
 
+  it('uses the effective user for downstream logins and leaves the first prompt available', () => {
+    vi.stubEnv('USER', 'local-login')
+    const [b] = convert([
+      'Host dest', ' ProxyJump edge,relay,admin@last', ' IdentityFile /keys/%r',
+      'Host relay', ' IdentityFile /keys/%r'
+    ].join('\n'))
+    expect(b).toMatchObject({ username: 'local-login', privateKeyPath: '/keys/local-login' })
+    expect(b.connectionHoppings).toMatchObject([
+      { username: '' }, { username: 'local-login', privateKeyPath: '/keys/local-login' }, { username: 'admin' }
+    ])
+  })
+
+  it('applies each endpoint compression preference independently', () => {
+    const [b] = convert([
+      'Host dest', ' ProxyJump edge,relay', ' Compression yes',
+      'Host edge', ' Compression no', 'Host relay', ' Compression yes'
+    ].join('\n'))
+    expect(b.compress).toEqual(['zlib@openssh.com', 'none'])
+    expect(b.connectionHoppings?.map(h => h.compress)).toEqual([['none'], ['zlib@openssh.com', 'none']])
+  })
+
   it('keeps downstream default identities local and preserves explicit IdentityFile none', () => {
     const [b] = convert('IdentityAgent none\nHost target\n ProxyJump first,middle,last\nHost last\n IdentityFile none')
     expect(b.identityFiles).toContain('~/.ssh/id_ed25519')
