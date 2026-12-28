@@ -30,6 +30,27 @@ function enabled (value?: string): boolean {
   return /^(yes|true)$/i.test(value ?? '')
 }
 
+function agentSetting (value: string, expandPath: (text: string) => string | undefined): string | undefined {
+  // Bare agent variables are resolved by Electerm at connection time.
+  return /^\$(?:\w+|\{\w+\})$/.test(value) ? value : expandPath(value)
+}
+
+function socketName (setting: string): string {
+  return setting.replace(/^\$\{(\w+)\}$/, (_, name: string) => '$' + name)
+    .replace(/^~(?=[/\\]|$)/, () => os.homedir())
+}
+
+function forwardAgent (config: SshConfigHost, bookmark: ElectermBookmarkSsh, options: ToBookmarkOptions): boolean {
+  const setting = config.forwardAgent
+  if (bookmark.useSshAgent === false || setting == null || /^(no|false|none)$/i.test(setting)) return false
+  if (enabled(setting)) return true
+  // Electerm can forward only its authentication agent. Compare live
+  // variables by name so a change of environment cannot switch agents.
+  const socket = agentSetting(setting, address(config, options).expandPath)
+  const auth = bookmark.sshAgent == null || bookmark.sshAgent === 'SSH_AUTH_SOCK' ? '$SSH_AUTH_SOCK' : bookmark.sshAgent
+  return socket != null && socket !== '' && socketName(socket) === socketName(auth)
+}
+
 function endpoint (config: SshConfigHost, options: ToBookmarkOptions): ElectermBookmarkSsh {
   const { host, port, username, expandPath } = address(config, options)
   const result: ElectermBookmarkSsh = { type: 'ssh', host, port, username, authType: 'privateKey' }
@@ -57,9 +78,7 @@ function endpoint (config: SshConfigHost, options: ToBookmarkOptions): ElectermB
   }
 
   if (config.identityAgent != null && config.identityAgent !== '') {
-    // Bare agent variables are resolved by Electerm at connection time.
-    const agent = config.identityAgent
-    const socket = /^\$(?:\w+|\{\w+\})$/.test(agent) ? agent : expandPath(agent)
+    const socket = agentSetting(config.identityAgent, expandPath)
     result.sshAgent = socket == null || socket === '' ? 'none' : socket
     result.useSshAgent = !/^none$/i.test(result.sshAgent)
   }
@@ -187,7 +206,7 @@ function toBookmark (config: SshConfigHost, options: SshConfigHostToBookmarkOpti
   const bookmark = endpoint(config, options)
   bookmark.title = config.host
   if (config.forwardAgent != null) {
-    bookmark.agentForward = enabled(config.forwardAgent) && bookmark.useSshAgent !== false
+    bookmark.agentForward = forwardAgent(config, bookmark, options)
     if (bookmark.agentForward) bookmark.useSshAgent = true
   }
   if (config.serverAliveInterval != null) bookmark.keepaliveInterval = config.serverAliveInterval * 1000

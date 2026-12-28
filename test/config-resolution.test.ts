@@ -594,6 +594,19 @@ describe('bookmark conversion', () => {
     expect(c.agentForward).toBeUndefined()
   })
 
+  it('only forwards a named socket when it matches the authentication agent', () => {
+    const bookmarks = convert([
+      'Host a', ' IdentityAgent /tmp/agent-%h', ' ForwardAgent /tmp/agent-a',
+      'Host b', ' IdentityAgent SSH_AUTH_SOCK', ' ForwardAgent $SSH_AUTH_SOCK',
+      'Host c', ' IdentityAgent $MY_AGENT', ' ForwardAgent ${MY_AGENT}',
+      'Host d', ' IdentityAgent /tmp/first', ' ForwardAgent /tmp/other',
+      'Host e', ' IdentityAgent none', ' ForwardAgent $SSH_AUTH_SOCK',
+      'Host f', ' IdentityAgent $MY_AGENT', ' ForwardAgent $OTHER_AGENT'
+    ].join('\n'))
+    expect(bookmarks.map(b => b.agentForward)).toEqual([true, true, true, false, false, false])
+    expect(bookmarks[0].sshAgent).toBe('/tmp/agent-a')
+  })
+
   it('resolves a jump through a scoped include even when it has no literal host entry', () => {
     write('.ssh/relay', 'User from-include\nPort 5555')
     const [b] = convert('Host dest\n ProxyJump edge-us\nHost edge-*\n Include relay')

@@ -102,6 +102,8 @@ Include paths, identities, certificates and agent sockets can use OpenSSH path t
 
 Each jump has its own agent and compression settings. Only the first connection can prompt for a username. Later hops and the destination use the local username if no user or default was specified. Downstream endpoints without an explicit identity use the client's standard SSH identity paths. `IdentityFile none` suppresses those defaults.
 
+Electerm forwards the authentication agent. A socket-valued `ForwardAgent` enables forwarding only when it names the same path or live variable as the authentication socket. Forwarding a different socket is unsupported.
+
 Use trusted configuration files. By default conversion can embed a readable single private key and certificate contents in a bookmark. Avoid logging the result. Pass `readIdentityFiles: false` to keep paths without reading those files. Multiple identities remain ordered paths. In path-only mode the bookmark can store one certificate path. `loadSshConfig` only reads configuration files.
 
 ## NPM Scripts
