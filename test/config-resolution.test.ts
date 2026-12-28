@@ -311,6 +311,27 @@ describe('bookmark conversion', () => {
     expect(b.connectionHoppings).toMatchObject([{ host: 'gateway', username: '' }])
   })
 
+  it('resolves jump users and identity paths consistently for files and in-memory host lists', () => {
+    vi.stubEnv('USER', 'demo')
+    const configPath = write('routes', [
+      'Host dest', ' User service', ' ProxyJump edge,relay',
+      'Host edge relay', ' IdentityFile /keys/%r'
+    ].join('\n'))
+    const config = loadSshConfigFromFile(configPath)
+    const options = { ...config, readIdentityFiles: false }
+    for (const b of [
+      loadAndConvert({ configPath, includeDefaultPaths: false, readIdentityFiles: false })[0],
+      sshConfigHostToBookmark(config.hosts[0], options),
+      sshConfigToBookmarks(config.hosts, { readIdentityFiles: false })[0]
+    ]) {
+      expect(b.username).toBe('service')
+      expect(b.connectionHoppings).toMatchObject([
+        { username: '', privateKeyPath: '/keys/demo' },
+        { username: 'demo', privateKeyPath: '/keys/demo' }
+      ])
+    }
+  })
+
   it('uses the effective user for downstream logins and leaves the first prompt available', () => {
     vi.stubEnv('USER', 'local-login')
     const [b] = convert([
@@ -338,6 +359,16 @@ describe('bookmark conversion', () => {
     expect(b.identitiesOnly).toBe(false)
     expect(b.connectionHoppings?.[1].identityFiles).toEqual(b.identityFiles)
     expect(b.connectionHoppings?.[2].identityFiles).toEqual([])
+  })
+
+  it('retains an empty local identity file as a path on downstream endpoints', () => {
+    const key = write('empty.key', '')
+    const configPath = write('routes', 'IdentityAgent none\nIdentityFile "' + key + '"\nHost dest\n ProxyJump edge,relay')
+    const [dest] = loadAndConvert({ configPath, includeDefaultPaths: false })
+    for (const endpoint of [dest, dest.connectionHoppings?.[1]]) {
+      expect(endpoint).toMatchObject({ privateKeyPath: key, identityFiles: [key] })
+      expect(endpoint?.privateKey).toBeUndefined()
+    }
   })
 
   it('distinguishes a different user on the same jump alias from a cycle', () => {

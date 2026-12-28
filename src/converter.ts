@@ -42,7 +42,7 @@ function endpoint (config: SshConfigHost, options: ToBookmarkOptions): ElectermB
   const first = files.find(file => !file.endsWith('.pub'))
   if (first != null) {
     const key = options.readIdentityFiles !== false && files.length === 1 ? fileContents(first) : undefined
-    if (key != null) result.privateKey = key
+    if (key != null && key.trim() !== '') result.privateKey = key
     else result.privateKeyPath = first
   }
   // Electerm preserves quoted whitespace only for paths in the SSH list.
@@ -74,6 +74,8 @@ function jumpHosts (
   details: string[]
 ): NonNullable<ElectermBookmarkSsh['connectionHoppings']> {
   const route: NonNullable<ElectermBookmarkSsh['connectionHoppings']> = []
+  // Only the legacy single-host API has no lookup context for jump users.
+  const fallbackUser = options.defaultUsername ?? (options.resolve == null && options.hosts == null ? target.user : undefined)
   function endpointId (config: SshConfigHost): string {
     const { username, port } = address(config, options)
     return JSON.stringify([config.host, effectiveUser(username), port])
@@ -92,12 +94,10 @@ function jumpHosts (
       const previousJump = index === 0 ? undefined : expanded[index - 1]
       const resolved = options.resolve?.(alias, user, port, previousJump) ??
         getResolvedConfig(options.hosts ?? [], alias, options.defaults) ?? { host: alias }
-      // File-based jumps resolve independently. Keep the historical username
-      // fallback for callers converting an isolated host object.
       const config = {
         ...resolved,
         ...(previousJump == null ? {} : { proxyJump: previousJump, proxyJumpList: [previousJump] }),
-        user: user ?? resolved.user ?? options.defaultUsername ?? (options.resolve == null ? target.user : undefined),
+        user: user ?? resolved.user ?? fallbackUser,
         port: port ?? resolved.port
       }
       const id = endpointId(config)
