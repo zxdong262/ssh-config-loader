@@ -1,5 +1,6 @@
 import * as fs from 'node:fs'
 import * as os from 'node:os'
+import { address, localUser } from './expansion.js'
 import { portNumber } from './options.js'
 import { getResolvedConfig, isWildcardPattern } from './resolver.js'
 import type { SshConfigHost, ElectermBookmarkSsh, ToBookmarkOptions } from './types.js'
@@ -9,7 +10,7 @@ export interface SshConfigHostToBookmarkOptions extends ToBookmarkOptions {
   /** Additional hosts to consult when resolving patterns and jump hosts. */
   hosts?: SshConfigHost[]
   /** File-backed resolution for jumps, including aliases without a Host entry. */
-  resolve?: (alias: string, user?: string) => SshConfigHost
+  resolve?: (alias: string, user?: string, port?: number) => SshConfigHost
 }
 
 function generateId (): string {
@@ -30,24 +31,12 @@ function enabled (value?: string): boolean {
   return /^(yes|true)$/i.test(value ?? '')
 }
 
-function address (config: SshConfigHost, options: ToBookmarkOptions): {
-  host: string
-  port: number
-  username: string
-  expand: (name: string) => string
-} {
-  const host = (config.hostName ?? config.host).replace(/%[%h]/g, t => t === '%%' ? '%' : config.host)
-  const port = config.port ?? options.defaultPort ?? 22
-  const username = config.user ?? options.defaultUsername ?? ''
-  const tokens: Record<string, string> = { '%': '%', h: host, n: config.host, p: String(port), r: username, d: os.homedir() }
-  const expand = (name: string): string => name.replace(/%([%hnprd])/g, (_, key: string) => tokens[key])
-  return { host, port, username, expand }
-}
-
 function endpoint (config: SshConfigHost, options: ToBookmarkOptions): ElectermBookmarkSsh {
-  const { host, port, username, expand } = address(config, options)
+  const { host, port, username, expandPath } = address(config, options)
   const result: ElectermBookmarkSsh = { type: 'ssh', host, port, username, authType: 'privateKey' }
-  const files = (config.identityFileList ?? []).filter(f => f !== 'none' && f !== '').map(expand)
+  const paths = (names: string[] = []): string[] => names.map(expandPath)
+    .filter((f): f is string => f != null && f !== 'none' && f !== '')
+  const files = paths(config.identityFileList)
   // Retain the legacy single-key snapshot. Multiple files and public-only
   // agent identities need their paths and declaration order at connection time.
   const first = files.find(file => !file.endsWith('.pub'))
@@ -58,7 +47,7 @@ function endpoint (config: SshConfigHost, options: ToBookmarkOptions): ElectermB
   }
   if (files.length > 1 || (config.identityFileList != null && first == null)) result.identityFiles = files
 
-  const certificates = (config.certificateFileList ?? []).filter(f => f !== 'none' && f !== '').map(expand)
+  const certificates = paths(config.certificateFileList)
   if (options.readIdentityFiles === false) {
     if (certificates.length > 0) result.certificatePath = certificates[0]
   } else {
@@ -67,8 +56,11 @@ function endpoint (config: SshConfigHost, options: ToBookmarkOptions): ElectermB
   }
 
   if (config.identityAgent != null && config.identityAgent !== '') {
-    result.sshAgent = expand(config.identityAgent)
-    result.useSshAgent = !/^none$/i.test(config.identityAgent)
+    // Bare agent variables are resolved by Electerm at connection time.
+    const agent = config.identityAgent
+    const socket = /^\$(?:\w+|\{\w+\})$/.test(agent) ? agent : expandPath(agent)
+    result.sshAgent = socket == null || socket === '' ? 'none' : socket
+    result.useSshAgent = !/^none$/i.test(result.sshAgent)
   }
   if (config.identitiesOnly != null) result.identitiesOnly = enabled(config.identitiesOnly)
   else if (config.identityFileList != null) result.identitiesOnly = false
@@ -78,7 +70,7 @@ function endpoint (config: SshConfigHost, options: ToBookmarkOptions): ElectermB
 function parseJump (value: string): { alias: string, user?: string, port?: number } {
   const uri = /^ssh:\/\//i.test(value)
   const authority = uri ? value.slice(6).replace(/\/$/, '') : value
-  const match = /^(?:([^@:\s/]+)@)?(?:\[([^\]\s]+)\]|([^@:\s/[\]]+))(?::(\d+))?$/.exec(authority)
+  const match = /^(?:([^:\s/]+)@)?(?:\[([^\]\s]+)\]|([^@:\s/[\]]+))(?::(\d+))?$/.exec(authority)
   const port = match?.[4] == null ? undefined : portNumber(match[4])
   if (match == null || (match[4] != null && port == null)) throw new Error('Invalid ProxyJump target')
   const user = uri && match[1] != null ? decodeURIComponent(match[1]) : match[1]
@@ -87,10 +79,15 @@ function parseJump (value: string): { alias: string, user?: string, port?: numbe
 
 function jumpHosts (
   target: SshConfigHost,
-  options: SshConfigHostToBookmarkOptions
+  options: SshConfigHostToBookmarkOptions,
+  details: string[]
 ): NonNullable<ElectermBookmarkSsh['connectionHoppings']> {
   const route: NonNullable<ElectermBookmarkSsh['connectionHoppings']> = []
-  const visited = new Set([target.host])
+  function endpointId (config: SshConfigHost): string {
+    const { username, port } = address(config, options)
+    return JSON.stringify([config.host, username === '' ? localUser() : username, port])
+  }
+  const visited = new Set([endpointId(target)])
   let current = target
   while (true) {
     const jumps = current.proxyJumpList ?? current.proxyJump?.split(',') ?? []
@@ -98,7 +95,7 @@ function jumpHosts (
     const { expand } = address(current, options)
     const group = jumps.map(value => {
       const { alias, user, port } = parseJump(expand(value.trim()))
-      const resolved = options.resolve?.(alias, user) ??
+      const resolved = options.resolve?.(alias, user, port) ??
         getResolvedConfig(options.hosts ?? [], alias, options.defaults) ?? { host: alias }
       // File-based jumps resolve independently. Keep the historical username
       // fallback for callers converting an isolated host object.
@@ -107,14 +104,19 @@ function jumpHosts (
         user: user ?? resolved.user ?? options.defaultUsername ?? (options.resolve == null ? target.user : undefined),
         port: port ?? resolved.port
       }
+      const id = endpointId(config)
+      if (visited.has(id)) throw new Error('Recursive ProxyJump for ' + target.host)
+      visited.add(id)
       const hop = endpoint(config, options)
       const { type, ...fields } = hop
-      return { config, fields: { ...fields, id: generateId() } }
+      return { config, fields: { useSshAgent: true, sshAgent: '', ...fields, id: generateId() } }
     })
     // In a comma-separated chain only the first hop may supply a preceding jump.
     current = group[0].config
-    if (visited.has(current.host) || visited.size > 32) throw new Error('Recursive ProxyJump for ' + target.host)
-    visited.add(current.host)
+    if (visited.size > 33) throw new Error('ProxyJump chain too long for ' + target.host)
+    if (current.proxyCommand != null && !/^none$/i.test(current.proxyCommand)) {
+      details.push('Proxy (' + current.host + '): ' + current.proxyCommand)
+    }
     route.unshift(...group.map(entry => entry.fields))
   }
 }
@@ -180,16 +182,25 @@ export function sshConfigHostToBookmark (
   if (config.connectTimeout != null) bookmark.readyTimeout = config.connectTimeout * 1000
   if (config.compress != null) bookmark.compress = enabled(config.compress) ? ['zlib@openssh.com', 'none'] : ['none']
 
-  const hops = jumpHosts(config, options)
+  const details: string[] = []
+  if (bookmark.host !== config.host) details.push('SSH to ' + bookmark.host)
+  const hops = jumpHosts(config, options, details)
   if (hops.length > 0) {
     bookmark.connectionHoppings = hops
     bookmark.hasHopping = true
+    // Electerm otherwise tries to discover signing keys on the previous
+    // server. OpenSSH uses the client's identities at every endpoint.
+    for (const hop of [...hops.slice(1), bookmark]) {
+      if (hop.identityFiles == null && hop.privateKey == null && hop.privateKeyPath == null) {
+        hop.identityFiles = ['id_rsa', 'id_ecdsa', 'id_ecdsa_sk', 'id_ed25519', 'id_ed25519_sk', 'id_mldsa44_ed25519']
+          .map(name => '~/.ssh/' + name)
+        hop.identitiesOnly ??= false
+      }
+    }
   }
   const forwards = tunnels(config)
   if (forwards.length > 0) bookmark.sshTunnels = forwards
 
-  const details: string[] = []
-  if (bookmark.host !== config.host) details.push('SSH to ' + bookmark.host)
   if (config.proxyCommand != null && !/^none$/i.test(config.proxyCommand)) details.push('Proxy: ' + config.proxyCommand)
   if (config.controlMaster != null) details.push('ControlMaster: ' + config.controlMaster)
   const extras = Object.entries(config.extraOptions ?? {}).map(([k, v]) => k + '=' + String(v))

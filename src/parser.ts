@@ -2,9 +2,10 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as os from 'node:os'
 import { globSync } from 'tinyglobby'
+import { address, localUser } from './expansion.js'
 import { argumentsOf, setOption } from './options.js'
 import { combine, matchesAny, isWildcardPattern } from './resolver.js'
-import type { SshConfig, SshConfigHost, LoadSshConfigOptions } from './types.js'
+import type { SshConfig, SshConfigHost, LoadSshConfigOptions, ToBookmarkOptions } from './types.js'
 
 export { resolveHost, getResolvedConfig } from './resolver.js'
 
@@ -30,14 +31,14 @@ function includeFiles (pattern: string): string[] {
 
 // Match never runs shell commands or performs network lookups. An unsupported
 // condition disables its block until the next Host or Match.
-function matchCriteria (args: string[], alias: string, host: SshConfigHost): boolean {
+function matchCriteria (args: string[], alias: string, host: SshConfigHost, defaultUser?: string): boolean {
   if (args.length === 1 && args[0].toLowerCase() === 'all') return true
-  const localUser = process.env.USER ?? process.env.USERNAME ?? os.userInfo().username
+  const user = localUser()
   const fields: Record<string, string> = {
     host: (host.hostName ?? alias).replace(/%[%h]/g, token => token === '%%' ? '%' : alias),
     originalhost: alias,
-    user: host.user ?? localUser,
-    localuser: localUser
+    user: host.user ?? defaultUser ?? user,
+    localuser: user
   }
   for (let i = 0; i < args.length; i++) {
     const negative = args[i].startsWith('!')
@@ -57,7 +58,8 @@ interface Section {
   patterns?: string[]
   criteria?: string[]
   // A file inclusion is evaluated at its position within this section.
-  entries: Array<SshConfigHost | Section[]>
+  // A string is a host-dependent Include pattern, expanded during resolution.
+  entries: Array<SshConfigHost | Section[] | string>
 }
 
 function section (): Section {
@@ -65,15 +67,16 @@ function section (): Section {
 }
 
 /** Retain the file sections for jump aliases without a literal Host entry. */
-export function readConfig (options: LoadSshConfigOptions): {
+export function readConfig (options: LoadSshConfigOptions & ToBookmarkOptions): {
   config: SshConfig
-  resolve: (alias: string, user?: string) => SshConfigHost
+  resolve: (alias: string, user?: string, port?: number) => SshConfigHost
 } {
   // Retain declaration order even though wildcard templates and concrete
   // aliases are collected separately.
   const order = new Map<string, number>()
   const files = new Map<string, Section[]>()
   const paths = new Set<string>()
+  const local = address({ host: '' }, options)
   if (options.configPath != null && options.configPath !== '') paths.add(expandHome(options.configPath))
   if (options.includeDefaultPaths !== false) paths.add(getDefaultConfigPath())
 
@@ -102,11 +105,17 @@ export function readConfig (options: LoadSshConfigOptions): {
         }
       } else if (key === 'include') {
         for (const pattern of args) {
-          for (const nested of includeFiles(pattern)) current.entries.push(read(nested, [...parents, real]))
+          if (/%[Chjknpr]/.test(pattern.replace(/%%/g, ''))) {
+            current.entries.push(pattern)
+            continue
+          }
+          const expanded = local.expandPath(pattern)
+          if (expanded == null || expanded === '') continue
+          for (const nested of includeFiles(expanded)) current.entries.push(read(nested, [...parents, real]))
         }
       } else if (args.length > 0) {
         let entry = current.entries.at(-1)
-        if (entry == null || Array.isArray(entry)) {
+        if (entry == null || typeof entry === 'string' || Array.isArray(entry)) {
           entry = { host: '*' }
           current.entries.push(entry)
         }
@@ -125,20 +134,29 @@ export function readConfig (options: LoadSshConfigOptions): {
     documents.push(read(file, []))
   }
 
-  function resolve (name: string, user?: string): { declared: boolean, result: SshConfigHost } {
+  function resolve (name: string, user?: string, port?: number): { declared: boolean, result: SshConfigHost } {
     let declared = false
     let result: SshConfigHost = { host: name }
     if (user != null) result.user = user
+    if (port != null) result.port = port
+    const active = new Set<Section[]>()
     function visit (sections: Section[]): void {
+      if (active.has(sections) || active.size >= 16) throw new Error('Recursive SSH config Include for ' + name)
+      active.add(sections)
       for (const { patterns, criteria, entries } of sections) {
         if (patterns != null && !matchesAny(patterns, name)) continue
-        if (criteria != null && !matchCriteria(criteria, name, result)) continue
+        if (criteria != null && !matchCriteria(criteria, name, result, options.defaultUsername)) continue
         if (patterns?.includes(name) === true) declared = true
         for (const entry of entries) {
-          if (Array.isArray(entry)) visit(entry)
+          if (typeof entry === 'string') {
+            const expanded = address(result, options).expandPath(entry)
+            if (expanded == null || expanded === '') continue
+            for (const file of includeFiles(expanded)) visit(read(file, []))
+          } else if (Array.isArray(entry)) visit(entry)
           else result = combine(name, [result, entry])
         }
       }
+      active.delete(sections)
     }
     for (const doc of documents) visit(doc)
     return { declared, result }
@@ -154,13 +172,13 @@ export function readConfig (options: LoadSshConfigOptions): {
       if (patterns == null || (patterns.length === 1 && patterns[0] === '*')) {
         for (const entry of entries) {
           if (Array.isArray(entry)) collect(entry)
-          else globals.push(entry)
+          else if (typeof entry !== 'string') globals.push(entry)
         }
       } else {
         const excludePatterns = patterns.filter(p => p.startsWith('!')).map(p => p.slice(1))
         for (const pattern of patterns) {
           if (!pattern.startsWith('!') && isWildcardPattern(pattern)) {
-            const direct = entries.filter((e): e is SshConfigHost => !Array.isArray(e))
+            const direct = entries.filter((e): e is SshConfigHost => typeof e !== 'string' && !Array.isArray(e))
             hosts.push({ ...combine(pattern, direct), excludePatterns })
           }
         }
@@ -168,7 +186,7 @@ export function readConfig (options: LoadSshConfigOptions): {
     }
   }
   for (const doc of documents) collect(doc)
-  for (const name of order.keys()) {
+  for (const name of [...order.keys()]) {
     if (isWildcardPattern(name)) continue
     const { declared, result } = resolve(name)
     if (declared) hosts.push(result)
@@ -177,7 +195,7 @@ export function readConfig (options: LoadSshConfigOptions): {
 
   return {
     config: { hosts, configPath, defaults: globals.length > 0 ? combine('*', globals) : undefined },
-    resolve: (alias, user) => resolve(alias, user).result
+    resolve: (alias, user, port) => resolve(alias, user, port).result
   }
 }
 

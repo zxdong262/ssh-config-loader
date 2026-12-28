@@ -61,6 +61,7 @@ Load SSH config and convert to electerm bookmarks.
 - `includeDefaultPaths?: boolean` - Include default paths (default: true)
 - `defaultUsername?: string` - Default username if not specified in config
 - `defaultPort?: number` - Default port (default: 22)
+- `readIdentityFiles?: boolean` - Read private keys and certificates when converting (default: true).
 
 **Returns:** `ElectermBookmarkSsh[]`
 
@@ -94,6 +95,10 @@ Convert a single SSH config host to electerm bookmark.
 - Bookmark fields include agent forwarding, compression, keepalive intervals, connection timeouts and TCP forwards. Both local and remote SOCKS forwards are supported. The default bind is `127.0.0.1`. Unix sockets and server-assigned ports are unsupported. Remote SOCKS forwards with destination restrictions are omitted because bookmarks cannot enforce `PermitRemoteOpen`.
 
 ### Key files
+
+Include paths, identities, certificates and agent sockets can use OpenSSH path tokens and `${NAME}` variables. An unset variable skips that path. A standalone agent variable stays live for connection time. Host-dependent includes apply to known aliases and jump hosts. Declare aliases in the main file or in a static include so the loader can discover them.
+
+Each jump has its own agent settings. Downstream endpoints without an explicit identity use the client's standard SSH identity paths. `IdentityFile none` suppresses those defaults.
 
 Use trusted configuration files. By default conversion can embed a readable single private key and certificate contents in a bookmark. Avoid logging the result. Pass `readIdentityFiles: false` to keep paths without reading those files. Multiple identities remain ordered paths. In path-only mode the bookmark can store one certificate path. `loadSshConfig` only reads configuration files.
 

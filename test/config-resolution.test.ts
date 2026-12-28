@@ -105,6 +105,29 @@ describe('reading configuration files', () => {
     expect(convert('Include absent-*\nHost ok')).toHaveLength(1)
   })
 
+  it('expands variables and per-alias tokens in includes and identity settings', () => {
+    vi.stubEnv('CONFIG_ROOT', dir)
+    vi.stubEnv('MISSING_PATH', undefined)
+    write('.ssh/one-ops', 'Port 2376')
+    write('.ssh/two-ops', 'Port 2377')
+    const [a, b] = convert([
+      'Host one two', ' User ops', ' Include "${CONFIG_ROOT}/.ssh/%n-%r"',
+      ' IdentityFile ${MISSING_PATH}/missing', ' IdentityFile ${HOME}/key-%r',
+      ' CertificateFile ${HOME}/cert-%p', ' IdentityAgent ${HOME}/socket'
+    ].join('\n'))
+    expect(a).toMatchObject({ port: 2376, privateKeyPath: dir + '/key-ops', certificatePath: dir + '/cert-2376', sshAgent: dir + '/socket' })
+    expect(b).toMatchObject({ port: 2377, certificatePath: dir + '/cert-2377' })
+    expect(convert('Host one\n IdentityAgent ${SSH_AUTH_SOCK}')[0].sshAgent).toBe('${SSH_AUTH_SOCK}')
+    expect(convert('Host one\n IdentityAgent ${MISSING_PATH}/socket')[0].useSshAgent).toBe(false)
+  })
+
+  it('resolves static variable includes and rejects tokenized include cycles', () => {
+    write('.ssh/aliases', 'Host alias\n User shared')
+    expect(convert('Include ${HOME}/.ssh/aliases')[0].username).toBe('shared')
+    write('.ssh/loop', 'Include %n')
+    expect(() => convert('Host loop\n Include %n')).toThrow(/Recursive/)
+  })
+
   it('respects Match boundaries, quoted arguments, comments and case-sensitive users', () => {
     const [one, two] = convert([
       'Host "server one" two',
@@ -190,6 +213,61 @@ describe('bookmark conversion', () => {
     const [b] = convert('Host target\n User service-account\n ProxyJump gateway')
     expect(b.username).toBe('service-account')
     expect(b.connectionHoppings).toMatchObject([{ host: 'gateway', username: '' }])
+  })
+
+  it('keeps downstream default identities local and preserves explicit IdentityFile none', () => {
+    const [b] = convert('IdentityAgent none\nHost target\n ProxyJump first,middle,last\nHost last\n IdentityFile none')
+    expect(b.identityFiles).toContain('~/.ssh/id_ed25519')
+    expect(b.identitiesOnly).toBe(false)
+    expect(b.connectionHoppings?.[1].identityFiles).toEqual(b.identityFiles)
+    expect(b.connectionHoppings?.[2].identityFiles).toEqual([])
+  })
+
+  it('distinguishes a different user on the same jump alias from a cycle', () => {
+    const [b] = convert('Host same\n User guest\nMatch originalhost same user guest\n ProxyJump admin@same:2222')
+    expect(b.connectionHoppings).toMatchObject([{ host: 'same', username: 'admin', port: 2222 }])
+  })
+
+  it('checks every endpoint of a comma-separated jump route for loops', () => {
+    expect(() => convert('Host target\n ProxyJump relay,target')).toThrow(/Recursive ProxyJump/)
+    expect(() => convert('Host target\n ProxyJump relay,relay')).toThrow(/Recursive ProxyJump/)
+    expect(convert('Host target\n ProxyJump relay,target:2222')[0].connectionHoppings).toHaveLength(2)
+  })
+
+  it.each(['none', '/destination.sock'])('isolates jump agents from destination IdentityAgent %s', agent => {
+    const [b] = convert('Host target\n IdentityAgent ' + agent + '\n ProxyJump relay,second')
+    expect(b.sshAgent).toBe(agent)
+    expect(b.connectionHoppings).toMatchObject([
+      { host: 'relay', useSshAgent: true, sshAgent: '' },
+      { host: 'second', useSshAgent: true, sshAgent: '' }
+    ])
+  })
+
+  it('records an unsupported proxy command on the first hop in the bookmark description', () => {
+    const [b] = convert('Host target\n ProxyJump gateway\nHost gateway\n ProxyCommand nc %h %p')
+    expect(b.description).toContain('Proxy (gateway): nc %h %p')
+  })
+
+  it('uses the effective username consistently for Match and path tokens', () => {
+    vi.stubEnv('USER', 'local-user')
+    const configPath = write('config', [
+      'Host test', ' IdentityFile /keys/%r', 'Match user fallback', ' Port 2222',
+      'Match user local-user', ' Port 3333'
+    ].join('\n'))
+    const options = { configPath, includeDefaultPaths: false, readIdentityFiles: false }
+    expect(loadAndConvert(options)[0]).toMatchObject({ port: 3333, privateKeyPath: '/keys/local-user' })
+    expect(loadAndConvert({ ...options, defaultUsername: 'fallback' })[0]).toMatchObject({
+      username: 'fallback', port: 2222, privateKeyPath: '/keys/fallback'
+    })
+  })
+
+  it('supports user names containing @ and tokenized default jump users', () => {
+    vi.stubEnv('USER', 'local-user')
+    const [b] = convert('Host target\n ProxyJump %r@first,ops@example.com@relay:2222')
+    expect(b.connectionHoppings).toMatchObject([
+      { host: 'first', username: 'local-user' },
+      { host: 'relay', username: 'ops@example.com', port: 2222 }
+    ])
   })
 
   it('uses the jump user, port and alias in Match conditions and file paths', () => {

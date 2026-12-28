@@ -61,6 +61,7 @@ if (entry) {
 - `includeDefaultPaths?: boolean` - 是否包含默认路径（默认：true）
 - `defaultUsername?: string` - 如果配置中未指定用户名时的默认值
 - `defaultPort?: number` - 默认端口（默认：22）
+- `readIdentityFiles?: boolean` - 转换时是否读取私钥和证书（默认开启）
 
 **返回：** `ElectermBookmarkSsh[]`
 
@@ -94,6 +95,10 @@ if (entry) {
 - 书签支持代理转发、压缩、保活间隔、连接超时、TCP 转发和本地或远程 SOCKS 转发。默认绑定地址为 `127.0.0.1`。暂不支持 Unix 套接字和服务器动态分配端口。书签无法执行 `PermitRemoteOpen` 限制，因此会跳过目标受限的远程 SOCKS 转发。
 
 ### 密钥文件
+
+包含文件、密钥、证书和代理套接字的路径支持 OpenSSH 路径标记和 `${NAME}` 变量。变量未定义时跳过该路径。单独指定的代理变量保留到连接时解析。依赖主机的包含路径适用于已知别名和跳板机，请在主配置或静态包含文件中声明别名。
+
+各跳板机独立使用自己的代理设置。未指定密钥的下游主机使用客户端的标准 SSH 密钥路径。`IdentityFile none` 可禁用这些默认路径。
 
 请使用可信配置。默认转换可能将单个可读私钥和证书内容嵌入书签，请避免打印转换结果。设置 `readIdentityFiles: false` 可保留路径而不读取密钥和证书文件。多个身份文件按顺序保存路径。仅保留路径时，书签可以保存一个证书路径。`loadSshConfig` 仅读取配置文件。
 
