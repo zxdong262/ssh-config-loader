@@ -93,6 +93,7 @@ Convert a single SSH config host to electerm bookmark.
 - `ProxyJump` supports chains, SSH URIs, user and port overrides, bracketed IPv6 and `none`. Each hop uses its own identity and agent settings. Use `loadAndConvert` when hops need conditional rules or included files. Recursive includes and jump routes raise errors.
 - For in-memory entries, `resolveHost(hosts, name, defaults?)` finds the matching entry. `getResolvedConfig` also merges matching patterns and defaults. `sshConfigToBookmarks(entries, { hosts })` converts just the selected entries and uses `hosts` as lookup context.
 - Bookmark fields include agent forwarding, compression, keepalive intervals, connection timeouts and TCP forwards. Both local and remote SOCKS forwards are supported. The default bind is `127.0.0.1`. Unix sockets and server-assigned ports are unsupported. Remote SOCKS forwards with destination restrictions are omitted because bookmarks cannot enforce `PermitRemoteOpen`.
+- Forwarding arguments can use `${NAME}` environment variables. An unset variable skips the entire rule.
 
 ### Key files
 

@@ -62,7 +62,16 @@ function endpoint (spec: string): { address?: string, port: number } | undefined
   return undefined
 }
 
-function addForward (host: SshConfigHost, key: string, args: string[]): void {
+function addForward (host: SshConfigHost, key: string, raw: string[]): void {
+  // Preserve argument boundaries. Dropping an unset destination could turn
+  // a TCP RemoteForward into an unrestricted remote SOCKS listener.
+  let missing = false
+  const args = raw.map(arg => arg.replace(/\$\{(\w+)\}/g, (_, name: string) => {
+    const value = process.env[name]
+    if (value == null) missing = true
+    return value ?? ''
+  }))
+  if (missing) return
   const listener = endpoint(args[0])
   if (listener == null) return
   const bind = { bindAddress: listener.address === '*' ? '' : listener.address, port: listener.port }

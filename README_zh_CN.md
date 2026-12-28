@@ -93,6 +93,7 @@ if (entry) {
 - `ProxyJump` 支持多级跳板、SSH URI、指定用户名和端口、带方括号的 IPv6 地址以及 `none`。各跳板使用自己的密钥和代理配置。跳板依赖条件规则或包含文件时，请使用 `loadAndConvert`。循环包含和循环跳板会抛出错误。
 - 处理内存中的条目时，`resolveHost(hosts, name, defaults?)` 查找匹配条目，`getResolvedConfig` 还会合并通配符规则和默认值。`sshConfigToBookmarks(entries, { hosts })` 仅转换选中的条目，使用 `hosts` 查找相关配置。
 - 书签支持代理转发、压缩、保活间隔、连接超时、TCP 转发和本地或远程 SOCKS 转发。默认绑定地址为 `127.0.0.1`。暂不支持 Unix 套接字和服务器动态分配端口。书签无法执行 `PermitRemoteOpen` 限制，因此会跳过目标受限的远程 SOCKS 转发。
+- 转发参数支持 `${NAME}` 环境变量。变量未定义时跳过整条转发规则。
 
 ### 密钥文件
 

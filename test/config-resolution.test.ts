@@ -160,6 +160,13 @@ describe('reading configuration files', () => {
     expect(b.privateKeyPath).toBeUndefined()
   })
 
+  it.skipIf(process.platform === 'win32')('matches escaped characters in POSIX includes', () => {
+    write('.ssh/prod.conf', 'Port 2211')
+    write('.ssh/.hidden', 'User private')
+    const [a, b, c] = convert('Host a\n Include *\\.conf\nHost b\n Include prod\\.conf\nHost c\n Include \\.*')
+    expect([a.port, b.port, c.username]).toEqual([2211, 2211, 'private'])
+  })
+
   it('preserves HostKeyAlias case while expanding includes and normalizes it for key files', () => {
     write('.ssh/Custom-profile.conf', 'Port 1234')
     const [b] = convert('Host dest\n HostKeyAlias Custom\n Include %k-*.conf\n IdentityFile /keys/%k')
@@ -543,6 +550,28 @@ describe('bookmark conversion', () => {
     const [a, b] = convert('Host a\n ClearAllForwardings yes\nHost b\n PermitRemoteOpen none\nHost *\n RemoteForward 1080\n LocalForward 2000 localhost:22\n LocalForward 2000 localhost:22')
     expect(a.sshTunnels).toBeUndefined()
     expect(b.sshTunnels).toMatchObject([{ sshTunnel: 'forwardLocalToRemote' }])
+  })
+
+  it('expands forwarding arguments without dropping missing destinations into SOCKS mode', () => {
+    vi.stubEnv('LISTEN', '127.0.0.1:4000')
+    vi.stubEnv('FWDHOST', 'gateway')
+    vi.stubEnv('FWDPORT', '4444')
+    vi.stubEnv('MISSING_FWD', undefined)
+    const [b] = convert([
+      'Host dest',
+      ' LocalForward ${LISTEN} ${FWDHOST}:9000',
+      ' RemoteForward 5002 ${FWDHOST}:${FWDPORT}',
+      ' RemoteForward ${FWDPORT}',
+      ' DynamicForward localhost:${FWDPORT}',
+      ' RemoteForward 6001 ${MISSING_FWD}',
+      ' LocalForward 6002 ${MISSING_FWD}:3030'
+    ].join('\n'))
+    expect(b.sshTunnels).toMatchObject([
+      { sshTunnel: 'forwardLocalToRemote', sshTunnelLocalPort: 4000, sshTunnelRemoteHost: 'gateway' },
+      { sshTunnel: 'forwardRemoteToLocal', sshTunnelRemotePort: 5002, sshTunnelLocalHost: 'gateway', sshTunnelLocalPort: 4444 },
+      { sshTunnel: 'dynamicForward', sshTunnelLocalPort: 4444 },
+      { sshTunnel: 'remoteDynamicForward', sshTunnelRemotePort: 4444 }
+    ])
   })
 
   it('parses without loading identity contents', () => {

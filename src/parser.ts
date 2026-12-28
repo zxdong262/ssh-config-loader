@@ -35,16 +35,19 @@ function includeFiles (pattern: string): string[] {
   }
   for (const part of parts) {
     if (!isWildcardPattern(part) && !part.includes('[')) {
-      paths = paths.map(dir => append(dir, part))
+      const literal = part.replace(/\\(.)/g, '$1')
+      paths = paths.map(dir => append(dir, literal))
       continue
     }
     const matcher = new Minimatch(part, {
       nobrace: true, noext: true, noglobstar: true, nonegate: true, nocomment: true
-    })
+    }).makeRe()
+    if (matcher === false) return []
+    const dot = part.startsWith('.') || part.startsWith('\\.')
     paths = paths.flatMap(dir => {
       if (fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() !== true) return []
       return fs.readdirSync(dir)
-        .filter(name => (!name.startsWith('.') || part.startsWith('.')) && matcher.match(name))
+        .filter(name => (!name.startsWith('.') || dot) && matcher.test(name))
         .map(name => append(dir, name))
     })
   }
