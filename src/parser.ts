@@ -2,7 +2,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as os from 'node:os'
 import { Minimatch } from 'minimatch'
-import { address, effectiveUser, localUser } from './expansion.js'
+import { address, effectiveHostName, effectiveUser, localUser } from './expansion.js'
 import { argumentsOf, setOption } from './options.js'
 import { combine, matchesAny, isWildcardPattern } from './resolver.js'
 import type { SshConfig, SshConfigHost, LoadSshConfigOptions, ToBookmarkOptions } from './types.js'
@@ -59,7 +59,7 @@ function includeFiles (pattern: string): string[] {
 function matchCriteria (args: string[], alias: string, host: SshConfigHost, defaultUser?: string): boolean {
   if (args.length === 1 && args[0].toLowerCase() === 'all') return true
   const fields: Record<string, string> = {
-    host: (host.hostName ?? alias).replace(/%[%h]/g, token => token === '%%' ? '%' : alias),
+    host: effectiveHostName(host),
     originalhost: alias,
     user: effectiveUser(host.user ?? defaultUser),
     localuser: localUser()
@@ -191,14 +191,14 @@ export function readConfig (options: LoadSshConfigOptions & ToBookmarkOptions): 
   // Scoped includes may declare aliases without exporting their defaults.
   function collect (sections: Section[], unconditional = true): void {
     for (const { patterns, criteria, entries } of sections) {
+      const excludePatterns = (patterns ?? []).filter(p => p.startsWith('!')).map(p => p.slice(1))
       const global = unconditional && criteria == null &&
-        (patterns == null || (patterns.length === 1 && patterns[0] === '*'))
-      if (patterns != null && !global) {
-        const excludePatterns = patterns.filter(p => p.startsWith('!')).map(p => p.slice(1))
+        (patterns == null || (patterns.includes('*') && excludePatterns.length === 0))
+      if (patterns != null) {
         for (const pattern of patterns) {
           if (pattern === '' || pattern.startsWith('!')) continue
           if (isWildcardPattern(pattern)) {
-            if (!unconditional) continue
+            if (!unconditional || global) continue
             const direct = entries.filter((e): e is SshConfigHost => typeof e !== 'string' && !Array.isArray(e))
             // Earlier global options precede this pattern even after the
             // parsed list is serialized. Later defaults are applied at lookup.

@@ -326,6 +326,32 @@ describe('reading configuration files', () => {
       expect(b.connectionHoppings).toMatchObject([{ username: 'central', port: 2222, identityFiles: files }])
     }
   })
+
+  it('retains concrete aliases on a global Host line and uses its settings in file order', () => {
+    const configPath = write('aliases', [
+      'Host dest', ' ProxyJump relay-eu',
+      'Host * common', ' User global', ' IdentityFile /global',
+      'Host relay-*', ' User later', ' IdentityFile /later'
+    ].join('\n'))
+    const config = structuredClone(loadSshConfigFromFile(configPath))
+    expect(config.hosts.map(h => h.host)).toEqual(['dest', 'common', 'relay-*'])
+    expect(config.defaults?.user).toBe('global')
+    for (const b of [
+      loadAndConvert({ configPath, includeDefaultPaths: false, readIdentityFiles: false })[0],
+      sshConfigHostToBookmark(config.hosts[0], { ...config, readIdentityFiles: false })
+    ]) {
+      expect(b.connectionHoppings).toMatchObject([{ username: 'global', identityFiles: ['/global', '/later'] }])
+    }
+  })
+
+  it('only exports wildcard templates with concrete destinations after HostName expansion', () => {
+    const bookmarks = sshConfigToBookmarks([
+      { host: 'dev-*', hostName: '%h.example.org' },
+      { host: 'ops-?', hostName: 'gateway.example.org' },
+      { host: 'dev-box' }
+    ], { excludeDefaults: false })
+    expect(bookmarks.map(b => b.host)).toEqual(['gateway.example.org', 'dev-box.example.org'])
+  })
 })
 
 describe('bookmark conversion', () => {

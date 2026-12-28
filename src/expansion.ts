@@ -29,6 +29,10 @@ export function parseJump (value: string): { alias: string, user?: string, port?
   return { alias: match[2] ?? match[3], user, port }
 }
 
+export function effectiveHostName (config: SshConfigHost): string {
+  return (config.hostName ?? config.host).replace(/%[%h]/g, t => t === '%%' ? '%' : config.host)
+}
+
 export function address (config: SshConfigHost, options: ToBookmarkOptions, phase: 'include' | 'final' = 'final'): {
   host: string
   port: number
@@ -36,7 +40,7 @@ export function address (config: SshConfigHost, options: ToBookmarkOptions, phas
   expand: (text: string) => string
   expandPath: (text: string) => string | undefined
 } {
-  const host = (config.hostName ?? config.host).replace(/%[%h]/g, t => t === '%%' ? '%' : config.host)
+  const host = effectiveHostName(config)
   const port = config.port ?? options.defaultPort ?? 22
   const username = config.user ?? options.defaultUsername ?? ''
   const remoteUser = effectiveUser(username)

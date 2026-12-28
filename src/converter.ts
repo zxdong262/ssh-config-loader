@@ -1,6 +1,6 @@
 import * as fs from 'node:fs'
 import * as os from 'node:os'
-import { address, effectiveUser, parseJump } from './expansion.js'
+import { address, effectiveHostName, effectiveUser, parseJump } from './expansion.js'
 import { getResolvedConfig, isWildcardPattern } from './resolver.js'
 import type { SshConfigHost, ElectermBookmarkSsh, ToBookmarkOptions } from './types.js'
 
@@ -172,11 +172,18 @@ function tunnels (config: SshConfigHost): NonNullable<ElectermBookmarkSsh['sshTu
   return results
 }
 
+function resolveEntry (host: SshConfigHost, options: SshConfigHostToBookmarkOptions): SshConfigHost {
+  return getResolvedConfig([host, ...(options.hosts ?? [])], host.host, options.defaults) ?? host
+}
+
 export function sshConfigHostToBookmark (
   host: SshConfigHost,
   options: SshConfigHostToBookmarkOptions = {}
 ): ElectermBookmarkSsh {
-  const config = getResolvedConfig([host, ...(options.hosts ?? [])], host.host, options.defaults) ?? host
+  return toBookmark(resolveEntry(host, options), options)
+}
+
+function toBookmark (config: SshConfigHost, options: SshConfigHostToBookmarkOptions): ElectermBookmarkSsh {
   const bookmark = endpoint(config, options)
   bookmark.title = config.host
   if (config.forwardAgent != null) {
@@ -228,6 +235,10 @@ export function sshConfigToBookmarks (
   const context = { ...options, hosts: options.hosts ?? hosts }
   return hosts
     .filter(h => !h.host.startsWith('!') && (options.excludeDefaults === false || !isWildcardPattern(h.host)))
-    .filter(h => (h.hostName ?? h.host) !== '' && !isWildcardPattern(h.hostName ?? h.host))
-    .map(host => sshConfigHostToBookmark(host, context))
+    .map(host => resolveEntry(host, context))
+    .filter(config => {
+      const name = effectiveHostName(config)
+      return name !== '' && !isWildcardPattern(name)
+    })
+    .map(config => toBookmark(config, context))
 }
