@@ -26,6 +26,13 @@
 npm install ssh-config-loader
 ```
 
+## 从 1.x 升级
+
+- `sshConfigToBookmarks(entries, { hosts })` 仅转换 `entries` 中的条目。`hosts` 选项用于查找相关配置。要转换全部主机，请把完整列表作为第一个参数传入。
+- 配置文件中的单值选项以首次匹配的值为准。请将具体规则放在 `Host *` 等通用规则之前。
+- 从文件导入时，每个跳板机独立解析用户名和密钥。配置多个密钥时，请按顺序读取 `identityFiles` 中的路径。单个可读私钥仍可嵌入 `privateKey`。
+- `RemoteForward` 的远程字段表示服务器监听地址和端口，本地字段表示转发目标。升级时请移除交换这两组字段的兼容代码。
+
 ## 使用方法
 
 ```typescript

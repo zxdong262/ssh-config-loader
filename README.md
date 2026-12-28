@@ -26,6 +26,13 @@ The published package supports Node.js 16.0.0 and later. CI tests both CommonJS 
 npm install ssh-config-loader
 ```
 
+## Upgrading from 1.x
+
+- `sshConfigToBookmarks(entries, { hosts })` converts only `entries`. Pass the full list as the first argument to convert every host. The `hosts` option supplies lookup context.
+- The first matching scalar setting in a file wins. Place specific rules before broad defaults such as `Host *`.
+- File imports resolve each jump's user and keys independently. For multiple identities, read the ordered paths in `identityFiles`. A single readable private key can still be embedded in `privateKey`.
+- `RemoteForward` uses the remote fields for the server listener and the local fields for the destination. Remove any code that swaps these fields when upgrading.
+
 ## Usage
 
 ```typescript
