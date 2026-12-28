@@ -285,6 +285,25 @@ describe('reading configuration files', () => {
     expect(getResolvedConfig([], 'other')).toBeUndefined()
     expect(sshConfigToBookmarks([hosts[2]], { hosts })).toHaveLength(1)
   })
+
+  it.each(['Host prod-*\n User first\nHost *-east', 'Host * !except'])('retains wildcard order for undeclared jumps with %s', rules => {
+    const configPath = write('rules', [
+      'Host dest', ' ProxyJump prod-east', rules,
+      ' Port 2222', ' IdentityFile /keys/east',
+      'Host prod-*', ' Port 3333', ' IdentityFile /keys/prod'
+    ].join('\n'))
+    const config = structuredClone(loadSshConfigFromFile(configPath))
+    expect(resolveHost(config.hosts, 'prod-east')).toBe(config.hosts[1])
+    expect(getResolvedConfig(config.hosts, 'prod-east')).toMatchObject({
+      port: 2222, identityFileList: ['/keys/east', '/keys/prod']
+    })
+    for (const b of [
+      loadAndConvert({ configPath, includeDefaultPaths: false, readIdentityFiles: false })[0],
+      sshConfigHostToBookmark(config.hosts[0], { ...config, readIdentityFiles: false })
+    ]) {
+      expect(b.connectionHoppings).toMatchObject([{ port: 2222, identityFiles: ['/keys/east', '/keys/prod'] }])
+    }
+  })
 })
 
 describe('bookmark conversion', () => {

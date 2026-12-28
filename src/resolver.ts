@@ -45,6 +45,10 @@ function matchesHost (host: SshConfigHost, name: string): boolean {
   return matches(host.host, name) && host.excludePatterns?.some(p => matches(p, name)) !== true
 }
 
+function isDefault (host: SshConfigHost): boolean {
+  return host.host === '*' && (host.excludePatterns?.length ?? 0) === 0
+}
+
 /** Find the source entry. Use getResolvedConfig for inherited settings. */
 export function resolveHost (
   hosts: SshConfigHost[],
@@ -52,8 +56,8 @@ export function resolveHost (
   defaults?: SshConfigHost
 ): SshConfigHost | undefined {
   return hosts.find(h => h.host === hostname) ??
-    hosts.find(h => h.host !== '*' && matchesHost(h, hostname)) ??
-    hosts.find(h => h.host === '*' && matchesHost(h, hostname)) ?? defaults
+    hosts.find(h => !isDefault(h) && matchesHost(h, hostname)) ??
+    hosts.find(isDefault) ?? defaults
 }
 
 function paths (list?: string[], single?: string): string[] {
@@ -122,7 +126,7 @@ export function getResolvedConfig (
 ): SshConfigHost | undefined {
   const exact = hosts.filter(h => h.host === hostname)
   const patterns = hosts.filter(h => h.host !== hostname && isWildcardPattern(h.host) && matchesHost(h, hostname))
-    .sort((a, b) => Number(a.host === '*') - Number(b.host === '*'))
+    .sort((a, b) => Number(isDefault(a)) - Number(isDefault(b)))
   const sources = [...exact, ...patterns]
   if (defaults != null) sources.push(defaults)
   return sources.length > 0 ? combine(hostname, sources) : undefined

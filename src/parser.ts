@@ -96,9 +96,6 @@ export function readConfig (options: LoadSshConfigOptions & ToBookmarkOptions): 
   config: SshConfig
   resolve: (alias: string, user?: string, port?: number, previousJump?: string) => SshConfigHost
 } {
-  // Retain declaration order even though wildcard templates and concrete
-  // aliases are collected separately.
-  const order = new Map<string, number>()
   const files = new Map<string, Section[]>()
   const paths = new Set<string>()
   const local = address({ host: '' }, options)
@@ -122,9 +119,6 @@ export function readConfig (options: LoadSshConfigOptions & ToBookmarkOptions): 
         sections.push(current)
         if (key === 'host') {
           current.patterns = args
-          for (const name of args) {
-            if (name !== '' && !name.startsWith('!') && !order.has(name)) order.set(name, order.size)
-          }
         } else {
           current.criteria = args
         }
@@ -192,34 +186,35 @@ export function readConfig (options: LoadSshConfigOptions & ToBookmarkOptions): 
 
   const hosts: SshConfigHost[] = []
   const globals: SshConfigHost[] = []
-  // Keep wildcard entries available for lookups of undeclared aliases. Only
-  // unconditional includes may contribute global defaults.
-  function collect (sections: Section[]): void {
+  const seen = new Set<string>()
+  // Resolve concrete names once, but retain every wildcard in source order.
+  // Scoped includes may declare aliases without exporting their defaults.
+  function collect (sections: Section[], unconditional = true): void {
     for (const { patterns, criteria, entries } of sections) {
-      if (criteria != null) continue
-      if (patterns == null || (patterns.length === 1 && patterns[0] === '*')) {
-        for (const entry of entries) {
-          if (Array.isArray(entry)) collect(entry)
-          else if (typeof entry !== 'string') globals.push(entry)
-        }
-      } else {
+      const global = unconditional && criteria == null &&
+        (patterns == null || (patterns.length === 1 && patterns[0] === '*'))
+      if (patterns != null && !global) {
         const excludePatterns = patterns.filter(p => p.startsWith('!')).map(p => p.slice(1))
         for (const pattern of patterns) {
-          if (!pattern.startsWith('!') && isWildcardPattern(pattern)) {
+          if (pattern === '' || pattern.startsWith('!')) continue
+          if (isWildcardPattern(pattern)) {
+            if (!unconditional) continue
             const direct = entries.filter((e): e is SshConfigHost => typeof e !== 'string' && !Array.isArray(e))
             hosts.push({ ...combine(pattern, direct), excludePatterns })
+          } else if (!seen.has(pattern)) {
+            seen.add(pattern)
+            const { declared, result } = resolve(pattern)
+            if (declared) hosts.push(result)
           }
         }
+      }
+      for (const entry of entries) {
+        if (Array.isArray(entry)) collect(entry, global)
+        else if (global && typeof entry !== 'string') globals.push(entry)
       }
     }
   }
   for (const doc of documents) collect(doc)
-  for (const name of [...order.keys()]) {
-    if (isWildcardPattern(name)) continue
-    const { declared, result } = resolve(name)
-    if (declared) hosts.push(result)
-  }
-  hosts.sort((a, b) => (order.get(a.host) ?? 0) - (order.get(b.host) ?? 0))
 
   return {
     config: { hosts, configPath, defaults: globals.length > 0 ? combine('*', globals) : undefined },
