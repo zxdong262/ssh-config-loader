@@ -88,7 +88,8 @@ function jumpHosts (
     const { expand } = address(current, options)
     const expanded = jumps.map(value => expand(value.trim()))
     const group = expanded.map((value, index) => {
-      const { alias, user, port } = parseJump(value)
+      const request = parseJump(value)
+      const { alias, user, port } = request
       // In a chain, SSH passes the preceding route via -J. Its last
       // jump supplies %j and %C for both includes and endpoint paths.
       const previousJump = index === 0 ? undefined : expanded[index - 1]
@@ -105,14 +106,14 @@ function jumpHosts (
       visited.add(id)
       const hop = endpoint(config, options)
       const { type, ...fields } = hop
-      return { config, fields: { useSshAgent: true, sshAgent: '', ...fields, id: generateId() } }
+      return { request, config, fields: { useSshAgent: true, sshAgent: '', ...fields, id: generateId() } }
     })
-    // A jump can name the next server directly instead of using its alias.
-    // Compare only adjacent hosts since names can differ across networks.
-    for (const [index, { config, fields }] of group.entries()) {
+    // OpenSSH checks the requested -J endpoint before the jump's own
+    // configuration applies. Resolved alias cycles are checked above.
+    for (const [index, { request }] of group.entries()) {
       const next = address(group[index + 1]?.config ?? current, options)
-      const sameUser = fields.username === '' || fields.username === effectiveUser(next.username)
-      if (config.host === next.host.toLowerCase() && fields.port === next.port && sameUser) {
+      const sameUser = request.user == null || request.user === effectiveUser(next.username)
+      if (request.alias === next.host.toLowerCase() && (request.port ?? 22) === next.port && sameUser) {
         throw new Error('Recursive ProxyJump for ' + target.host)
       }
     }

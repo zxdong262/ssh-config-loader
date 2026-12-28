@@ -408,6 +408,16 @@ describe('bookmark conversion', () => {
     expect(() => convert('Host dest\n ProxyJump edge,relay\nHost relay\n HostName edge')).toThrow(/Recursive ProxyJump/)
   })
 
+  it('checks a direct jump against the requested port before resolving the jump alias', () => {
+    const [b] = convert([
+      'Host dest', ' HostName relay', ' Port 2222', ' User ops', ' ProxyJump relay',
+      'Host relay', ' HostName gateway.example', ' Port 2222', ' User ops'
+    ].join('\n'))
+    expect(b.connectionHoppings).toMatchObject([{ host: 'gateway.example', port: 2222 }])
+    expect(() => convert('Host dest\n HostName relay\n ProxyJump relay\nHost relay\n Port 2222'))
+      .toThrow(/Recursive ProxyJump/)
+  })
+
   it.each(['none', '/destination.sock'])('isolates jump agents from destination IdentityAgent %s', agent => {
     const [b] = convert('Host target\n IdentityAgent ' + agent + '\n ProxyJump relay,second')
     expect(b.sshAgent).toBe(agent)
