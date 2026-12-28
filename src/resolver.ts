@@ -77,7 +77,7 @@ export function combine (name: string, sources: SshConfigHost[]): SshConfigHost 
       dynamicForward, remoteDynamicForward, ...scalars
     } = source
     for (const [key, value] of Object.entries(scalars)) {
-      if (value !== undefined && !Object.hasOwn(result, key)) Object.assign(result, { [key]: value })
+      if (value !== undefined && !Object.prototype.hasOwnProperty.call(result, key)) Object.assign(result, { [key]: value })
     }
     if (extraOptions != null) result.extraOptions = { ...extraOptions, ...result.extraOptions }
     if (result.proxyCommand == null) {

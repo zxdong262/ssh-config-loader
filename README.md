@@ -20,6 +20,8 @@ A JavaScript/TypeScript library to parse SSH config (`~/.ssh/config`) and conver
 
 ## Installation
 
+The published package supports Node.js 16.0.0 and later. CI tests both CommonJS and ESM on Node.js 16.0.0, the latest 16.x release and Node.js 24.
+
 ```bash
 npm install ssh-config-loader
 ```
@@ -107,6 +109,8 @@ Electerm forwards the authentication agent. A socket-valued `ForwardAgent` enabl
 Use trusted configuration files. By default conversion can embed a readable single private key and certificate contents in a bookmark. Avoid logging the result. Pass `readIdentityFiles: false` to keep paths without reading those files. Multiple identities remain ordered paths. In path-only mode the bookmark can store one certificate path. `loadSshConfig` only reads configuration files.
 
 ## NPM Scripts
+
+Use Node.js 24 to build the package and run the development tools. After building, run `npm run test:runtime` under the Node.js version you want to check.
 
 - `npm run build` - Build ESM, CommonJS and declarations
 - `npm run typecheck` - Type-check source and tests

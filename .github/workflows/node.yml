@@ -1,0 +1,44 @@
+name: Node.js compatibility
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.x'
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run test:package
+      - name: Test the packed library on Node.js 24
+        run: |
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
+          mkdir "$RUNNER_TEMP/consumer"
+          cp build/test-runtime.mjs "$RUNNER_TEMP/consumer/"
+          cd "$RUNNER_TEMP/consumer"
+          echo '{"private":true}' > package.json
+          npm install --ignore-scripts --engine-strict "$RUNNER_TEMP"/ssh-config-loader-*.tgz
+          node test-runtime.mjs
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '16.0.0'
+      - name: Test the same installation on the minimum Node.js version
+        run: node "$RUNNER_TEMP/consumer/test-runtime.mjs"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '16.x'
+      - name: Test the same installation on the latest Node.js 16 release
+        run: node "$RUNNER_TEMP/consumer/test-runtime.mjs"

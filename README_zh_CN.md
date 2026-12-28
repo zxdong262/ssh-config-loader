@@ -20,6 +20,8 @@
 
 ## 安装
 
+发布的包支持 Node.js 16.0.0 及以上版本。CI 在 Node.js 16.0.0、16.x 最新版本和 Node.js 24 上测试 CommonJS 和 ESM 两种加载方式。
+
 ```bash
 npm install ssh-config-loader
 ```
@@ -107,6 +109,8 @@ Electerm 只能转发用于认证的代理。如果 `ForwardAgent` 指定了套�
 请使用可信配置。默认转换可能将单个可读私钥和证书内容嵌入书签，请避免打印转换结果。设置 `readIdentityFiles: false` 可保留路径而不读取密钥和证书文件。多个身份文件按顺序保存路径。仅保留路径时，书签可以保存一个证书路径。`loadSshConfig` 仅读取配置文件。
 
 ## NPM 脚本
+
+请使用 Node.js 24 构建包和运行开发工具。构建后，切换到需要验证的 Node.js 版本并运行 `npm run test:runtime`。
 
 - `npm run build` - 构建 ESM、CommonJS 及类型声明
 - `npm run typecheck` - 检查源码和测试的类型

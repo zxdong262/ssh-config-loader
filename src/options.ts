@@ -136,7 +136,7 @@ const stringFields = {
 
 export function setOption (host: SshConfigHost, key: string, args: string[], original: string): void {
   const value = args.join(' ')
-  if (Object.hasOwn(stringFields, key)) {
+  if (Object.prototype.hasOwnProperty.call(stringFields, key)) {
     host[stringFields[key as keyof typeof stringFields]] ??= value
     return
   }
@@ -170,7 +170,7 @@ export function setOption (host: SshConfigHost, key: string, args: string[], ori
       break
     default:
       host.extraOptions ??= {}
-      if (!Object.hasOwn(host.extraOptions, key)) {
+      if (!Object.prototype.hasOwnProperty.call(host.extraOptions, key)) {
         const number = integer(value)
         // Preserve significant leading zeros in names such as HostKeyAlias.
         const parsed = number != null && String(number) === value ? number : value

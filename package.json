@@ -3,6 +3,9 @@
   "version": "1.1.2",
   "description": "A library to read SSH config and convert to electerm bookmark format",
   "type": "module",
+  "engines": {
+    "node": ">=16.0.0"
+  },
   "main": "./dist/cjs/index.cjs",
   "module": "./dist/esm/index.js",
   "types": "./dist/esm/index.d.ts",
@@ -38,7 +41,8 @@
     "build:types": "tsc --emitDeclarationOnly --declarationMap false --outDir dist/esm && node build/cjs-types.mjs",
     "prepack": "npm run build",
     "typecheck": "tsc -p build/tsconfig.test.json --noEmit",
-    "test:package": "npm run build && node build/test-package.mjs"
+    "test:package": "npm run build && npm run test:runtime && node build/test-package.mjs",
+    "test:runtime": "node build/test-runtime.mjs"
   },
   "keywords": [
     "ssh",

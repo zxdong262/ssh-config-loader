@@ -44,7 +44,8 @@ export function address (config: SshConfigHost, options: ToBookmarkOptions, phas
   const port = config.port ?? options.defaultPort ?? 22
   const username = config.user ?? options.defaultUsername ?? ''
   const remoteUser = effectiveUser(username)
-  const jump = (config.proxyJumpList ?? config.proxyJump?.split(','))?.at(-1)?.trim()
+  const jumps = config.proxyJumpList ?? config.proxyJump?.split(',')
+  const jump = jumps?.[jumps.length - 1]?.trim()
   // Includes expand while parsing, before OpenSSH normalizes the final
   // hostname. The key alias defaults to the original alias at login.
   const effectiveHost = phase === 'include' ? host : host.toLowerCase()

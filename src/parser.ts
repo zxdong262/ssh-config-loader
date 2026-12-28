@@ -17,6 +17,17 @@ function expandHome (file: string): string {
   return file.replace(/^~(?=[/\\]|$)/, () => os.homedir())
 }
 
+function statIfPresent (file: string): fs.Stats | undefined {
+  try {
+    return fs.statSync(file)
+  } catch (error) {
+    // Node 16 still throws ENOTDIR with throwIfNoEntry disabled.
+    const { code } = error as NodeJS.ErrnoException
+    if (code === 'ENOENT' || code === 'ENOTDIR') return undefined
+    throw error
+  }
+}
+
 function includeFiles (pattern: string): string[] {
   const search = pattern.split('/').join(path.sep)
   if (search.endsWith(path.sep)) return []
@@ -45,13 +56,13 @@ function includeFiles (pattern: string): string[] {
     if (matcher === false) return []
     const dot = part.startsWith('.') || part.startsWith('\\.')
     paths = paths.flatMap(dir => {
-      if (fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() !== true) return []
+      if (statIfPresent(dir)?.isDirectory() !== true) return []
       return fs.readdirSync(dir)
         .filter(name => (!name.startsWith('.') || dot) && matcher.test(name))
         .map(name => append(dir, name))
     })
   }
-  return paths.filter(file => fs.statSync(file, { throwIfNoEntry: false })?.isFile()).sort()
+  return paths.filter(file => statIfPresent(file)?.isFile()).sort()
 }
 
 // Match never runs shell commands or performs network lookups. An unsupported
@@ -69,7 +80,7 @@ function matchCriteria (args: string[], alias: string, host: SshConfigHost, defa
     const criterion = args[i].replace(/^!/, '')
     const separator = criterion.indexOf('=')
     const key = (separator < 0 ? criterion : criterion.slice(0, separator)).toLowerCase()
-    if (!Object.hasOwn(fields, key)) return false
+    if (!Object.prototype.hasOwnProperty.call(fields, key)) return false
     const pattern = separator < 0 ? args[++i] : criterion.slice(separator + 1)
     if (pattern == null) return false
     const fold = key === 'host' || key === 'originalhost'
@@ -144,7 +155,7 @@ export function readConfig (options: LoadSshConfigOptions & ToBookmarkOptions): 
           for (const nested of includeFiles(expanded)) current.entries.push(read(nested, [...parents, real]))
         }
       } else if (args.length > 0 || (key === 'proxycommand' && parts[2].trim() !== '')) {
-        let entry = current.entries.at(-1)
+        let entry = current.entries[current.entries.length - 1]
         // ProxyJump none in an earlier section can suppress a jump while
         // leaving a subsequent command eligible. Resolve these in order.
         if (entry == null || typeof entry === 'string' || Array.isArray(entry) || key === 'proxyjump' || key === 'proxycommand') {
@@ -161,7 +172,7 @@ export function readConfig (options: LoadSshConfigOptions & ToBookmarkOptions): 
   const documents: Section[][] = []
   let configPath: string | undefined
   for (const file of paths) {
-    if (fs.statSync(file, { throwIfNoEntry: false })?.isFile() !== true) continue
+    if (statIfPresent(file)?.isFile() !== true) continue
     configPath ??= file
     documents.push(read(file, []))
   }
