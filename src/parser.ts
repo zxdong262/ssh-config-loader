@@ -200,7 +200,9 @@ export function readConfig (options: LoadSshConfigOptions & ToBookmarkOptions): 
           if (isWildcardPattern(pattern)) {
             if (!unconditional) continue
             const direct = entries.filter((e): e is SshConfigHost => typeof e !== 'string' && !Array.isArray(e))
-            hosts.push({ ...combine(pattern, direct), excludePatterns })
+            // Earlier global options precede this pattern even after the
+            // parsed list is serialized. Later defaults are applied at lookup.
+            hosts.push({ ...combine(pattern, [...globals, ...direct]), excludePatterns })
           } else if (!seen.has(pattern)) {
             seen.add(pattern)
             const { declared, result } = resolve(pattern)

@@ -304,6 +304,28 @@ describe('reading configuration files', () => {
       expect(b.connectionHoppings).toMatchObject([{ port: 2222, identityFiles: ['/keys/east', '/keys/prod'] }])
     }
   })
+
+  it('interleaves defaults and wildcard sections in serialized manual lookups', () => {
+    const configPath = write('ordered', [
+      'Host dest', ' ProxyJump edge-us',
+      'Host *', ' User central', ' IdentityFile /keys/central',
+      'Host edge-*', ' User us', ' IdentityFile /keys/us',
+      'Host *', ' Port 2222', ' IdentityFile /keys/shared',
+      'Host *-us', ' Port 3333', ' IdentityFile /keys/region',
+      'Host *', ' IdentityFile /keys/last'
+    ].join('\n'))
+    const config = structuredClone(loadSshConfigFromFile(configPath))
+    const files = ['/keys/central', '/keys/us', '/keys/shared', '/keys/region', '/keys/last']
+    expect(getResolvedConfig(config.hosts, 'edge-us', config.defaults)).toMatchObject({
+      user: 'central', port: 2222, identityFileList: files
+    })
+    for (const b of [
+      loadAndConvert({ configPath, includeDefaultPaths: false, readIdentityFiles: false })[0],
+      sshConfigHostToBookmark(config.hosts[0], { ...config, readIdentityFiles: false })
+    ]) {
+      expect(b.connectionHoppings).toMatchObject([{ username: 'central', port: 2222, identityFiles: files }])
+    }
+  })
 })
 
 describe('bookmark conversion', () => {
