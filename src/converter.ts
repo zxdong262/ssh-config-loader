@@ -107,6 +107,15 @@ function jumpHosts (
       const { type, ...fields } = hop
       return { config, fields: { useSshAgent: true, sshAgent: '', ...fields, id: generateId() } }
     })
+    // A jump can name the next server directly instead of using its alias.
+    // Compare only adjacent hosts since names can differ across networks.
+    for (const [index, { config, fields }] of group.entries()) {
+      const next = address(group[index + 1]?.config ?? current, options)
+      const sameUser = fields.username === '' || fields.username === effectiveUser(next.username)
+      if (config.host === next.host.toLowerCase() && fields.port === next.port && sameUser) {
+        throw new Error('Recursive ProxyJump for ' + target.host)
+      }
+    }
     // In a comma-separated chain only the first hop may supply a preceding jump.
     current = group[0].config
     if (visited.size > 33) throw new Error('ProxyJump chain too long for ' + target.host)

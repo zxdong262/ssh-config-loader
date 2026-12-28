@@ -397,6 +397,17 @@ describe('bookmark conversion', () => {
     expect(convert('Host target\n ProxyJump relay,target:2222')[0].connectionHoppings).toHaveLength(2)
   })
 
+  it('rejects a direct jump to the effective hostname with the same user and port', () => {
+    const prefix = 'Host dest\n HostName Server.Example\n User ops\n Port 2222\n ProxyJump '
+    for (const jump of ['ops@server.example:2222', 'edge,ops@server.example:2222', 'server.example:2222']) {
+      expect(() => convert(prefix + jump)).toThrow(/Recursive ProxyJump/)
+    }
+    for (const jump of ['guest@server.example:2222', 'ops@server.example:2200', 'ops@server.example:2222,edge']) {
+      expect(convert(prefix + jump)[0].hasHopping).toBe(true)
+    }
+    expect(() => convert('Host dest\n ProxyJump edge,relay\nHost relay\n HostName edge')).toThrow(/Recursive ProxyJump/)
+  })
+
   it.each(['none', '/destination.sock'])('isolates jump agents from destination IdentityAgent %s', agent => {
     const [b] = convert('Host target\n IdentityAgent ' + agent + '\n ProxyJump relay,second')
     expect(b.sshAgent).toBe(agent)
