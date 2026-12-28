@@ -117,13 +117,11 @@ export function setOption (host: SshConfigHost, key: string, args: string[], ori
       ;(host.certificateFileList ??= []).push(value)
       break
     case 'proxycommand':
-      if (host.proxyJump == null) host.proxyCommand ??= /^none$/i.test(value) ? 'none' : original.trim()
+      host.proxyCommand = /^none$/i.test(value) ? 'none' : original.trim()
       break
     case 'proxyjump':
-      if (host.proxyCommand == null && host.proxyJump == null) {
-        host.proxyJumpList = value.split(',').map(s => s.trim())
-        host.proxyJump = host.proxyJumpList[0]
-      }
+      host.proxyJumpList = value.split(',').map(s => s.trim())
+      host.proxyJump = host.proxyJumpList[0]
       break
     case 'localforward':
     case 'remoteforward':

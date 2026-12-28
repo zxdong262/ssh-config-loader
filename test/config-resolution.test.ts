@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, symlinkSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
@@ -123,6 +123,15 @@ describe('reading configuration files', () => {
     expect(convert('Host dest\n Include ~/.ssh/%j\n Port 2201')[0].port).toBe(2201)
   })
 
+  it.skipIf(process.platform === 'win32')('follows symlinks before processing parent directories in includes', () => {
+    mkdirSync(join(dir, '.ssh/internal/deep'), { recursive: true })
+    symlinkSync('internal/deep', join(dir, '.ssh/current'))
+    write('.ssh/internal/settings', 'User intended')
+    write('.ssh/settings', 'User wrong')
+    const [a, b] = convert('Host a\n Include current/../settings\nHost b\n Include missing/../settings')
+    expect([a.username, b.username]).toEqual(['intended', ''])
+  })
+
   it('requires a literal dot for hidden files and directories in Include globs', () => {
     mkdirSync(join(dir, '.ssh', '.hidden'))
     write('.ssh/.hidden/old.conf', 'User ignored')
@@ -131,6 +140,15 @@ describe('reading configuration files', () => {
     const [b] = convert('Host dest\n Include [!0-9]*/*.conf [!0-9]*.conf')
     expect(b.username).toBe('prod')
     expect(convert('Host dest\n Include .*.conf')[0].username).toBe('disabled')
+  })
+
+  it('keeps a dot in a bracket class distinct from a literal leading dot', () => {
+    mkdirSync(join(dir, '.ssh', '.private'))
+    write('.ssh/.private/options', 'User hidden')
+    write('.ssh/.extra.conf', 'Port 5555')
+    const [a, b] = convert('Host a\n Include [.]*.conf [.]*/*\nHost b\n Include .*.conf .*/options')
+    expect(a).toMatchObject({ port: 22, username: '' })
+    expect(b).toMatchObject({ port: 5555, username: 'hidden' })
   })
 
   it('uses bracket expressions exclusively as character classes in Include globs', () => {
@@ -376,18 +394,30 @@ describe('bookmark conversion', () => {
     expect(b.connectionHoppings).toMatchObject([{ host: 'edge-us', username: 'from-include', port: 5555 }])
   })
 
-  it('honors the first proxy setting including explicit none', () => {
+  it('honors the first active proxy setting in each section', () => {
     const [a, b, c] = convert([
-      'Host a', ' ProxyJump NoNe', ' ProxyCommand ignored',
+      'Host a', ' ProxyJump NoNe', ' ProxyCommand fallback',
       'Host b', ' ProxyCommand nc -X connect %h %p', ' ProxyJump ignored',
       'Host c', ' ProxyJump jumphost', ' ProxyCommand ignored'
     ].join('\n'))
     expect(a.connectionHoppings).toBeUndefined()
-    expect(a.description).toBeUndefined()
+    expect(a.description).toBe('Proxy: fallback')
     expect(b.connectionHoppings).toBeUndefined()
     expect(b.description).toContain('nc -X connect %h %p')
     expect(c.connectionHoppings).toMatchObject([{ host: 'jumphost' }])
     expect(c.description).toBeUndefined()
+  })
+
+  it('allows a command after disabled jumps but honors ProxyCommand none across sections', () => {
+    const [a, b] = convert([
+      'Host a', ' ProxyJump none',
+      'Host b', ' ProxyCommand none',
+      'Host *', ' ProxyJump relay', ' ProxyCommand fallback %h %p'
+    ].join('\n'))
+    expect(a.connectionHoppings).toBeUndefined()
+    expect(a.description).toBe('Proxy: fallback %h %p')
+    expect(b.connectionHoppings).toBeUndefined()
+    expect(b.description).toBeUndefined()
   })
 
   it('keeps public key paths and agent settings separate from forwarding', () => {

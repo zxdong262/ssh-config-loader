@@ -76,9 +76,13 @@ export function combine (name: string, sources: SshConfigHost[]): SshConfigHost 
       if (value !== undefined && !Object.hasOwn(result, key)) Object.assign(result, { [key]: value })
     }
     if (extraOptions != null) result.extraOptions = { ...extraOptions, ...result.extraOptions }
-    if (result.proxyCommand == null && result.proxyJump == null && result.proxyJumpList == null) {
-      if (proxyCommand != null) result.proxyCommand = proxyCommand
-      else if (proxyJump != null || proxyJumpList != null) {
+    if (result.proxyCommand == null) {
+      // ProxyJump none prevents another jump, but allows a later command.
+      if (proxyCommand != null && (result.proxyJump == null || /^none$/i.test(result.proxyJump))) {
+        result.proxyCommand = proxyCommand
+        delete result.proxyJump
+        delete result.proxyJumpList
+      } else if (result.proxyJump == null && (proxyJump != null || proxyJumpList != null)) {
         result.proxyJump = proxyJump ?? proxyJumpList?.[0]
         result.proxyJumpList = proxyJumpList
       }

@@ -29,9 +29,13 @@ function includeFiles (pattern: string): string[] {
   }
   // SSH expands one path component at a time. Only a leading literal dot
   // matches hidden entries. A leading ! outside brackets is a filename.
+  // Keep .. for the filesystem to resolve after symlinks and missing paths.
+  function append (dir: string, part: string): string {
+    return (dir.endsWith(path.sep) ? dir : dir + path.sep) + part
+  }
   for (const part of parts) {
     if (!isWildcardPattern(part) && !part.includes('[')) {
-      paths = paths.map(dir => path.join(dir, part))
+      paths = paths.map(dir => append(dir, part))
       continue
     }
     const matcher = new Minimatch(part, {
@@ -39,7 +43,9 @@ function includeFiles (pattern: string): string[] {
     })
     paths = paths.flatMap(dir => {
       if (fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() !== true) return []
-      return fs.readdirSync(dir).filter(name => matcher.match(name)).map(name => path.join(dir, name))
+      return fs.readdirSync(dir)
+        .filter(name => (!name.startsWith('.') || part.startsWith('.')) && matcher.match(name))
+        .map(name => append(dir, name))
     })
   }
   return paths.filter(file => fs.statSync(file, { throwIfNoEntry: false })?.isFile()).sort()
@@ -97,7 +103,7 @@ export function readConfig (options: LoadSshConfigOptions & ToBookmarkOptions): 
   if (options.includeDefaultPaths !== false) paths.add(getDefaultConfigPath())
 
   function read (file: string, parents: string[]): Section[] {
-    const real = fs.realpathSync(file)
+    const real = fs.realpathSync.native(file)
     if (parents.includes(real) || parents.length >= 16) throw new Error('Recursive SSH config Include: ' + file)
     const cached = files.get(real)
     if (cached != null) return cached
@@ -131,7 +137,9 @@ export function readConfig (options: LoadSshConfigOptions & ToBookmarkOptions): 
         }
       } else if (args.length > 0) {
         let entry = current.entries.at(-1)
-        if (entry == null || typeof entry === 'string' || Array.isArray(entry)) {
+        // ProxyJump none in an earlier section can suppress a jump while
+        // leaving a subsequent command eligible. Resolve these in order.
+        if (entry == null || typeof entry === 'string' || Array.isArray(entry) || key === 'proxyjump' || key === 'proxycommand') {
           entry = { host: '*' }
           current.entries.push(entry)
         }
