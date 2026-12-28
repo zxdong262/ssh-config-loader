@@ -16,10 +16,16 @@ export function effectiveUser (username?: string): string {
 export function parseJump (value: string): { alias: string, user?: string, port?: number } {
   const uri = /^ssh:\/\//i.test(value)
   const authority = uri ? value.slice(6).replace(/\/$/, '') : value
-  const match = /^(?:([^:\s/]+)@)?(?:\[([^\]\s]+)\]|([^@:\s/[\]]+))(?::(\d+))?$/.exec(authority)
+  const match = /^(?:([^\s/]+)@)?(?:\[([^\]\s]+)\]|([^@:\s/[\]]+))(?::(\d+))?$/.exec(authority)
   const port = match?.[4] == null ? undefined : portNumber(match[4])
   if (match == null || (match[4] != null && port == null)) throw new Error('Invalid ProxyJump target')
-  const user = uri && match[1] != null ? decodeURIComponent(match[1]) : match[1]
+  let user = match[1]
+  if (uri && user != null) {
+    if (user.includes('@')) throw new Error('Invalid ProxyJump target')
+    // SSH URI parameters follow the username. Split before decoding so
+    // escaped plus signs and semicolons remain part of the login name.
+    user = decodeURIComponent(user.split(';', 1)[0].replace(/\+/g, ' '))
+  }
   return { alias: match[2] ?? match[3], user, port }
 }
 

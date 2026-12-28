@@ -91,7 +91,7 @@ function section (): Section {
 /** Retain the file sections for jump aliases without a literal Host entry. */
 export function readConfig (options: LoadSshConfigOptions & ToBookmarkOptions): {
   config: SshConfig
-  resolve: (alias: string, user?: string, port?: number) => SshConfigHost
+  resolve: (alias: string, user?: string, port?: number, previousJump?: string) => SshConfigHost
 } {
   // Retain declaration order even though wildcard templates and concrete
   // aliases are collected separately.
@@ -158,11 +158,12 @@ export function readConfig (options: LoadSshConfigOptions & ToBookmarkOptions): 
     documents.push(read(file, []))
   }
 
-  function resolve (name: string, user?: string, port?: number): { declared: boolean, result: SshConfigHost } {
+  function resolve (name: string, user?: string, port?: number, previousJump?: string): { declared: boolean, result: SshConfigHost } {
     let declared = false
     let result: SshConfigHost = { host: name }
     if (user != null) result.user = user
     if (port != null) result.port = port
+    if (previousJump != null) result.proxyJump = previousJump
     const active = new Set<Section[]>()
     function visit (sections: Section[]): void {
       if (active.has(sections) || active.size >= 16) throw new Error('Recursive SSH config Include for ' + name)
@@ -219,7 +220,7 @@ export function readConfig (options: LoadSshConfigOptions & ToBookmarkOptions): 
 
   return {
     config: { hosts, configPath, defaults: globals.length > 0 ? combine('*', globals) : undefined },
-    resolve: (alias, user, port) => resolve(alias, user, port).result
+    resolve: (alias, user, port, previousJump) => resolve(alias, user, port, previousJump).result
   }
 }
 

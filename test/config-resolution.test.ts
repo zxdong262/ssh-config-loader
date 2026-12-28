@@ -377,6 +377,38 @@ describe('bookmark conversion', () => {
     }])
   })
 
+  it.each([
+    ['ssh://guest;opt@relay:2022', 'guest'],
+    ['ssh://guest+ops@relay:2022', 'guest ops'],
+    ['ssh://guest%2Bops%3Bteam@relay:2022', 'guest+ops;team'],
+    ['guest+ops;opt@relay:2022', 'guest+ops;opt'],
+    ['guest:ops@relay:2022', 'guest:ops']
+  ])('parses the login name in %s before Match and path expansion', (jump, username) => {
+    const [b] = convert('Host target\n ProxyJump ' + jump + '\nMatch user "' + username + '"\n IdentityFile /keys/%r')
+    expect(b.connectionHoppings).toMatchObject([{ host: 'relay', port: 2022, username, privateKeyPath: '/keys/' + username }])
+  })
+
+  it('resolves includes and paths against the explicit preceding jump of each hop', () => {
+    write('.ssh/edge-settings', 'Port 2299')
+    const [b] = convert([
+      'Host target', ' ProxyJump ops@edge:2200,relay,final',
+      'Host relay', ' User team', ' ProxyJump ignored', ' Include %j-settings',
+      ' IdentityFile /keys/%j-%n', ' IdentityAgent /sockets/%C',
+      'Host final', ' CertificateFile /certs/%j'
+    ].join('\n'))
+    const hash = createHash('sha1').update(hostname() + 'relay2299teamedge').digest('hex')
+    expect(b.connectionHoppings).toMatchObject([
+      { host: 'edge', port: 2200 },
+      { host: 'relay', port: 2299, privateKeyPath: '/keys/edge-relay', sshAgent: '/sockets/' + hash },
+      { host: 'final', certificatePath: '/certs/relay' }
+    ])
+    const manual = sshConfigHostToBookmark({ host: 'dest', proxyJump: 'edge,relay' }, {
+      hosts: [{ host: 'relay', proxyJumpList: ['other'], identityFile: '/keys/%j' }],
+      readIdentityFiles: false
+    })
+    expect(manual.connectionHoppings?.[1].privateKeyPath).toBe('/keys/edge')
+  })
+
   it('keeps agent forwarding opt-in and honors explicit compression settings', () => {
     const [a, b, c] = convert([
       'Host a', ' ForwardAgent YES', ' Compression yes',

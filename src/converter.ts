@@ -9,7 +9,7 @@ export interface SshConfigHostToBookmarkOptions extends ToBookmarkOptions {
   /** Additional hosts to consult when resolving patterns and jump hosts. */
   hosts?: SshConfigHost[]
   /** File-backed resolution for jumps, including aliases without a Host entry. */
-  resolve?: (alias: string, user?: string, port?: number) => SshConfigHost
+  resolve?: (alias: string, user?: string, port?: number, previousJump?: string) => SshConfigHost
 }
 
 function generateId (): string {
@@ -82,14 +82,18 @@ function jumpHosts (
     const jumps = current.proxyJumpList ?? current.proxyJump?.split(',') ?? []
     if (jumps.length === 0 || (jumps.length === 1 && /^none$/i.test(jumps[0]))) return route
     const { expand } = address(current, options)
-    const group = jumps.map(value => {
+    const group = jumps.map((value, index) => {
       const { alias, user, port } = parseJump(expand(value.trim()))
-      const resolved = options.resolve?.(alias, user, port) ??
+      // In a chain, SSH passes the preceding route via -J. Its last
+      // jump supplies %j and %C for both includes and endpoint paths.
+      const previousJump = index === 0 ? undefined : jumps[index - 1].trim()
+      const resolved = options.resolve?.(alias, user, port, previousJump) ??
         getResolvedConfig(options.hosts ?? [], alias, options.defaults) ?? { host: alias }
       // File-based jumps resolve independently. Keep the historical username
       // fallback for callers converting an isolated host object.
       const config = {
         ...resolved,
+        ...(previousJump == null ? {} : { proxyJump: previousJump, proxyJumpList: [previousJump] }),
         user: user ?? resolved.user ?? options.defaultUsername ?? (options.resolve == null ? target.user : undefined),
         port: port ?? resolved.port
       }
