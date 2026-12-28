@@ -1,9 +1,12 @@
 name: Node.js compatibility
 
 on:
-  push:
-    branches: [main]
   pull_request:
+  workflow_call:
+    inputs:
+      upload-package:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -18,6 +21,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24.x'
+          package-manager-cache: false
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
@@ -46,3 +50,11 @@ jobs:
         run: |
           test "$(node -v)" = v16.20.2
           node "$RUNNER_TEMP/consumer/test-runtime.mjs"
+      - name: Save the tested tarball for the release job
+        if: inputs.upload-package
+        uses: actions/upload-artifact@v7
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/ssh-config-loader-*.tgz
+          if-no-files-found: error
+          retention-days: 1

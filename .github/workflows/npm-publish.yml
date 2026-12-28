@@ -1,0 +1,84 @@
+name: Publish to npm
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      candidate: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check the version across the entire push
+        id: check
+        if: github.event_name == 'workflow_dispatch' || !contains(github.event.head_commit.message, '[skip npm]')
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          version=$(jq -er 'select(.name == "ssh-config-loader") | .version' package.json)
+          if [[ -n "$BEFORE" ]]; then
+            previous=$(git show "$BEFORE:package.json" | jq -er '.version')
+            if [[ "$previous" == "$version" ]]; then
+              echo "Version $version is unchanged. Skipping npm publish."
+              exit 0
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: version
+    uses: ./.github/workflows/node.yml
+    with:
+      upload-package: ${{ needs.version.outputs.candidate != '' }}
+
+  publish:
+    needs: [version, test]
+    if: github.repository == 'zxdong262/ssh-config-loader' && needs.version.outputs.candidate != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: npm-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.x'
+          registry-url: https://registry.npmjs.org/
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: npm-package
+      - name: Publish the tested tarball if the version is new
+        env:
+          VERSION: ${{ needs.version.outputs.candidate }}
+        run: |
+          set -euo pipefail
+          # A registry failure must fail the job, never authorize a release.
+          versions=$(npm view ssh-config-loader versions --json --prefer-online)
+          state=$(jq -er --arg version "$VERSION" '
+            if type != "array" or length == 0 then error("Invalid npm version list")
+            elif index($version) != null then "published"
+            else "new" end
+          ' <<< "$versions")
+          if [[ "$state" == published ]]; then
+            echo "ssh-config-loader@$VERSION is already published. Skipping."
+            exit 0
+          fi
+          args=(--access public --provenance --ignore-scripts)
+          if [[ "${VERSION%%+*}" == *-* ]]; then
+            args+=(--tag next)
+          fi
+          npm publish "./ssh-config-loader-$VERSION.tgz" "${args[@]}"
