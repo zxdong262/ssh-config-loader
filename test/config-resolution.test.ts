@@ -402,11 +402,23 @@ describe('bookmark conversion', () => {
       { host: 'relay', port: 2299, privateKeyPath: '/keys/edge-relay', sshAgent: '/sockets/' + hash },
       { host: 'final', certificatePath: '/certs/relay' }
     ])
-    const manual = sshConfigHostToBookmark({ host: 'dest', proxyJump: 'edge,relay' }, {
+    const manual = sshConfigHostToBookmark({ host: 'dest', proxyJump: 'edge-%n,relay' }, {
       hosts: [{ host: 'relay', proxyJumpList: ['other'], identityFile: '/keys/%j' }],
       readIdentityFiles: false
     })
-    expect(manual.connectionHoppings?.[1].privateKeyPath).toBe('/keys/edge')
+    expect(manual.connectionHoppings?.[1].privateKeyPath).toBe('/keys/edge-dest')
+  })
+
+  it('passes the expanded jump name to the next hop for includes and key paths', () => {
+    write('.ssh/edge-target-settings', 'Port 2500')
+    const [b] = convert([
+      'Host target', ' ProxyJump edge-%n,relay', 'Host relay',
+      ' Include %j-settings', ' IdentityFile /keys/%j-%n'
+    ].join('\n'))
+    expect(b.connectionHoppings).toMatchObject([
+      { host: 'edge-target' },
+      { host: 'relay', port: 2500, privateKeyPath: '/keys/edge-target-relay' }
+    ])
   })
 
   it('keeps agent forwarding opt-in and honors explicit compression settings', () => {
@@ -459,6 +471,12 @@ describe('bookmark conversion', () => {
     })
     expect(b.privateKey).toBeUndefined()
     expect(b.privateKeyPath).toBeUndefined()
+  })
+
+  it('preserves a single quoted path in each endpoint identity list', () => {
+    const [b] = convert('Host dest\n ProxyJump relay\n IdentityFile "~/.ssh/key "\nHost relay\n IdentityFile " jump"')
+    expect(b).toMatchObject({ privateKeyPath: '~/.ssh/key ', identityFiles: ['~/.ssh/key '] })
+    expect(b.connectionHoppings).toMatchObject([{ privateKeyPath: ' jump', identityFiles: [' jump'] }])
   })
 
   it('honors a single identityFile passed directly and reads multiple certificates', () => {

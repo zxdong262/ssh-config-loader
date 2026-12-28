@@ -44,7 +44,8 @@ function endpoint (config: SshConfigHost, options: ToBookmarkOptions): ElectermB
     if (key != null) result.privateKey = key
     else result.privateKeyPath = first
   }
-  if (files.length > 1 || (config.identityFileList != null && first == null)) result.identityFiles = files
+  // Electerm preserves quoted whitespace only for paths in the SSH list.
+  if (config.identityFileList != null && result.privateKey == null) result.identityFiles = files
 
   const certificates = paths(config.certificateFileList)
   if (options.readIdentityFiles === false) {
@@ -82,11 +83,12 @@ function jumpHosts (
     const jumps = current.proxyJumpList ?? current.proxyJump?.split(',') ?? []
     if (jumps.length === 0 || (jumps.length === 1 && /^none$/i.test(jumps[0]))) return route
     const { expand } = address(current, options)
-    const group = jumps.map((value, index) => {
-      const { alias, user, port } = parseJump(expand(value.trim()))
+    const expanded = jumps.map(value => expand(value.trim()))
+    const group = expanded.map((value, index) => {
+      const { alias, user, port } = parseJump(value)
       // In a chain, SSH passes the preceding route via -J. Its last
       // jump supplies %j and %C for both includes and endpoint paths.
-      const previousJump = index === 0 ? undefined : jumps[index - 1].trim()
+      const previousJump = index === 0 ? undefined : expanded[index - 1]
       const resolved = options.resolve?.(alias, user, port, previousJump) ??
         getResolvedConfig(options.hosts ?? [], alias, options.defaults) ?? { host: alias }
       // File-based jumps resolve independently. Keep the historical username
