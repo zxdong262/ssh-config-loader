@@ -3,6 +3,7 @@ import { resolve } from 'path'
 
 export default defineConfig({
   build: {
+    target: 'node16',
     lib: {
       entry: resolve(__dirname, '../src/index.ts'),
       name: 'SshConfigLoader',
@@ -12,7 +13,7 @@ export default defineConfig({
     outDir: 'dist/cjs',
     emptyOutDir: true,
     rollupOptions: {
-      external: ['node:fs', 'node:path', 'node:os', 'node:process'],
+      external: ['node:fs', 'node:path', 'node:os', 'node:process', 'node:crypto', 'minimatch'],
       output: {
         exports: 'named'
       }

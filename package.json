@@ -1,16 +1,34 @@
 {
   "name": "ssh-config-loader",
-  "version": "1.1.2",
-  "description": "A library to read SSH config and convert to electerm bookmark format",
+  "version": "2.0.0",
+  "description": "Parse OpenSSH configuration files and convert hosts to Electerm SSH bookmarks",
+  "author": "ZHAO Xudong <zxdong@gmail.com> (https://github.com/zxdong262)",
+  "license": "MIT",
+  "homepage": "https://github.com/zxdong262/ssh-config-loader#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zxdong262/ssh-config-loader.git"
+  },
+  "bugs": {
+    "url": "https://github.com/zxdong262/ssh-config-loader/issues"
+  },
   "type": "module",
-  "main": "./dist/cjs/index.js",
+  "engines": {
+    "node": ">=16.0.0"
+  },
+  "main": "./dist/cjs/index.cjs",
   "module": "./dist/esm/index.js",
   "types": "./dist/esm/index.d.ts",
   "exports": {
     ".": {
-      "import": "./dist/esm/index.js",
-      "require": "./dist/cjs/index.cjs",
-      "types": "./dist/esm/index.d.ts"
+      "import": {
+        "types": "./dist/esm/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.cjs"
+      }
     }
   },
   "files": [
@@ -22,29 +40,36 @@
   ],
   "scripts": {
     "dev": "vite",
-    "build": "npm run build:esm && npm run build:cjs",
+    "build": "npm run build:esm && npm run build:cjs && npm run build:types",
     "build:esm": "vite build --config build/vite.config.esm.ts",
     "build:cjs": "vite build --config build/vite.config.cjs.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "lint": "ts-standard 'src/**/*.ts'",
     "lint:fix": "ts-standard 'src/**/*.ts' --fix",
-    "format": "ts-standard 'src/**/*.ts' --format"
+    "format": "ts-standard 'src/**/*.ts' --format",
+    "build:types": "tsc --emitDeclarationOnly --declarationMap false --outDir dist/esm && node build/cjs-types.mjs",
+    "prepack": "npm run build",
+    "typecheck": "tsc -p build/tsconfig.test.json --noEmit",
+    "test:package": "npm run build && npm run test:runtime && node build/test-package.mjs",
+    "test:runtime": "node build/test-runtime.mjs"
   },
   "keywords": [
     "ssh",
-    "config",
+    "openssh",
     "ssh-config",
+    "ssh-config-parser",
     "electerm",
     "bookmark"
   ],
-  "author": "",
-  "license": "MIT",
   "devDependencies": {
     "@types/node": "^22.10.0",
+    "ts-standard": "^12.0.2",
     "typescript": "^5.7.0",
     "vite": "^7.3.1",
-    "vitest": "^2.1.0",
-    "ts-standard": "^12.0.2"
+    "vitest": "^2.1.0"
+  },
+  "dependencies": {
+    "minimatch": "^9.0.9"
   }
 }

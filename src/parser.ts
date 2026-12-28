@@ -1,399 +1,255 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as os from 'node:os'
-import type { SshConfig, SshConfigHost, LoadSshConfigOptions } from './types.js'
+import { Minimatch } from 'minimatch'
+import { address, effectiveHostName, effectiveUser, localUser } from './expansion.js'
+import { argumentsOf, setOption } from './options.js'
+import { combine, matchesAny, isWildcardPattern } from './resolver.js'
+import type { SshConfig, SshConfigHost, LoadSshConfigOptions, ToBookmarkOptions } from './types.js'
 
-/**
- * Check if a host pattern contains wildcards
- */
-function isWildcardPattern (pattern: string): boolean {
-  return pattern.includes('*') || pattern.includes('?')
-}
+export { resolveHost, getResolvedConfig } from './resolver.js'
 
-/**
- * Match a hostname against a host pattern
- * Supports * (match any characters) and ? (match single character)
- */
-function matchHostPattern (pattern: string, hostname: string): boolean {
-  // Convert glob pattern to regex
-  const regexPattern = pattern
-    .replace(/[.+^${}()|[\]\\]/g, '\\$&') // Escape special regex chars except * and ?
-    .replace(/\*/g, '.*') // * matches any characters
-    .replace(/\?/g, '.') // ? matches single character
-
-  try {
-    const regex = new RegExp(`^${regexPattern}$`)
-    return regex.test(hostname)
-  } catch {
-    return false
-  }
-}
-
-/**
- * Get default SSH config paths
- */
-function getDefaultConfigPaths (): string[] {
-  const homeDir = os.homedir()
-  return [
-    path.join(homeDir, '.ssh', 'config')
-  ]
-}
-
-/**
- * Check if a file path exists and is readable
- */
-function isConfigFileReadable (filePath: string): boolean {
-  try {
-    return fs.statSync(filePath).isFile()
-  } catch {
-    return false
-  }
-}
-
-/**
- * Parse a single SSH config value
- * Handles quoted values and multi-word values
- */
-function parseValue (value: string): string {
-  // Remove surrounding quotes if present
-  const trimmed = value.trim()
-  if ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-      (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
-    return trimmed.slice(1, -1)
-  }
-  return trimmed
-}
-
-/**
- * Parse SSH config content
- */
-function parseConfigContent (content: string): { hosts: SshConfigHost[], defaults?: SshConfigHost } {
-  const hosts: SshConfigHost[] = []
-  const lines = content.split('\n')
-
-  let currentHost: SshConfigHost | null = null
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]
-    const trimmedLine = line.trim()
-
-    // Skip empty lines and comments
-    if (trimmedLine === '' || trimmedLine.startsWith('#')) {
-      continue
-    }
-
-    // Split by first whitespace or '=' to get key and value
-    const match = trimmedLine.match(/^(\S+?)\s*=\s*(.+)$/) ?? trimmedLine.match(/^(\S+)\s+(.*)$/)
-    if (match == null) {
-      continue
-    }
-
-    const [, key, rawValue] = match
-    const value = parseValue(rawValue)
-    const lowerKey = key.toLowerCase()
-
-    if (lowerKey === 'host') {
-      // Save previous host if exists
-      if (currentHost !== null) {
-        hosts.push(currentHost)
-      }
-      // Start new host
-      currentHost = {
-        host: value,
-        extraOptions: {}
-      }
-    } else if (currentHost !== null) {
-      // Parse host options
-      switch (lowerKey) {
-        case 'hostname':
-          currentHost.hostName = value
-          break
-        case 'port':
-          currentHost.port = parseInt(value, 10)
-          break
-        case 'user':
-          currentHost.user = value
-          break
-        case 'identityfile':
-          if (currentHost.identityFileList == null) {
-            currentHost.identityFileList = []
-            currentHost.identityFile = value
-          }
-          currentHost.identityFileList.push(value)
-          break
-        case 'certificatefile':
-          currentHost.certificateFile = value
-          break
-        case 'proxycommand':
-          currentHost.proxyCommand = value
-          break
-        case 'proxyjump': {
-          // Handle comma-separated proxy jumps
-          // eslint-disable-next-line @typescript-eslint/strict-boolean-expressions
-          if (currentHost.proxyJumpList == null) {
-            currentHost.proxyJumpList = []
-          }
-          // Split by comma and add each jump host
-          const proxyJumps = value.split(',').map(s => s.trim())
-          for (const jump of proxyJumps) {
-            if (currentHost.proxyJumpList.length === 0) {
-              currentHost.proxyJump = jump
-            }
-            currentHost.proxyJumpList.push(jump)
-          }
-          break
-        }
-        case 'forwardagent':
-          currentHost.forwardAgent = value
-          break
-        case 'addkeystoagent':
-          currentHost.addKeysToAgent = value
-          break
-        case 'identitiesonly':
-          currentHost.identitiesOnly = value
-          break
-        case 'identityagent':
-          currentHost.identityAgent = value
-          break
-        case 'userknownhostsfile':
-          currentHost.userKnownHostsFile = value
-          break
-        case 'stricthostkeychecking':
-          currentHost.strictHostKeyChecking = value
-          break
-        case 'serveraliveinterval':
-          currentHost.serverAliveInterval = parseInt(value, 10)
-          break
-        case 'serveralivecountmax':
-          currentHost.serverAliveCountMax = parseInt(value, 10)
-          break
-        case 'compression':
-          currentHost.compress = value
-          break
-        case 'connectionattempts':
-          currentHost.connectionAttempts = parseInt(value, 10)
-          break
-        case 'connecttimeout':
-          currentHost.connectTimeout = parseInt(value, 10)
-          break
-        case 'tcpkeepalive':
-          currentHost.tcpKeepAlive = value
-          break
-        case 'controlmaster':
-          currentHost.controlMaster = value
-          break
-        case 'controlpath':
-          currentHost.controlPath = value
-          break
-        case 'controlpersist':
-          currentHost.controlPersist = value
-          break
-        case 'localforward': {
-          // Format: LocalForward [bind_address:]port host:hostport
-          const forwardMatch = value.match(/^(?:(\S+):)?(\d+)\s+(\S+):(\d+)$/)
-          if (forwardMatch != null) {
-            const [, bindAddress, port, host, hostPort] = forwardMatch
-            if (currentHost.localForward == null) {
-              currentHost.localForward = []
-            }
-            currentHost.localForward.push({
-              bindAddress: bindAddress !== undefined && bindAddress !== '' ? bindAddress : undefined,
-              port: parseInt(port, 10),
-              host,
-              hostPort: parseInt(hostPort, 10)
-            })
-          }
-          break
-        }
-        case 'remoteforward': {
-          // Format: RemoteForward [bind_address:]port host:hostport
-          const forwardMatch = value.match(/^(?:(\S+):)?(\d+)\s+(\S+):(\d+)$/)
-          if (forwardMatch != null) {
-            const [, bindAddress, port, host, hostPort] = forwardMatch
-            if (currentHost.remoteForward == null) {
-              currentHost.remoteForward = []
-            }
-            currentHost.remoteForward.push({
-              bindAddress: bindAddress !== undefined && bindAddress !== '' ? bindAddress : undefined,
-              port: parseInt(port, 10),
-              host,
-              hostPort: parseInt(hostPort, 10)
-            })
-          }
-          break
-        }
-        case 'dynamicforward': {
-          // Format: DynamicForward [bind_address:]port
-          const forwardMatch = value.match(/^(?:(\S+):)?(\d+)$/)
-          if (forwardMatch != null) {
-            const [, bindAddress, port] = forwardMatch
-            if (currentHost.dynamicForward == null) {
-              currentHost.dynamicForward = []
-            }
-            currentHost.dynamicForward.push({
-              bindAddress: bindAddress !== undefined && bindAddress !== '' ? bindAddress : undefined,
-              port: parseInt(port, 10)
-            })
-          }
-          break
-        }
-        default:
-          // Store any unknown options in extraOptions
-          if (currentHost.extraOptions !== undefined) {
-            // Try to parse as number
-            const numValue = parseInt(value, 10)
-            currentHost.extraOptions[lowerKey] = isNaN(numValue) ? value : numValue
-          }
-          break
-      }
-    }
-  }
-
-  // Don't forget the last host
-  if (currentHost !== null) {
-    hosts.push(currentHost)
-  }
-
-  // Extract wildcard defaults (Host *)
-  const defaultHosts = hosts.filter(h => h.host === '*')
-  const defaults = defaultHosts.length > 0 ? defaultHosts[0] : undefined
-
-  // Filter out only exact wildcard '*' hosts from regular hosts
-  // Keep wildcard patterns like 'dev-*' in the hosts array for pattern matching
-  const regularHosts = hosts.filter(h => h.host !== '*')
-
-  return {
-    hosts: regularHosts,
-    defaults
-  }
-}
-
-/**
- * Load and parse SSH config file(s)
- */
-export function loadSshConfig (options: LoadSshConfigOptions = {}): SshConfig {
-  const { configPath, includeDefaultPaths = true } = options
-
-  const configPaths: string[] = []
-
-  // Add custom config path if provided
-  // eslint-disable-next-line @typescript-eslint/strict-boolean-expressions
-  if (configPath) {
-    configPaths.push(configPath)
-  }
-
-  // Add default paths if requested
-  if (includeDefaultPaths) {
-    const defaultPaths = getDefaultConfigPaths()
-    for (const defaultPath of defaultPaths) {
-      if (isConfigFileReadable(defaultPath) && !configPaths.includes(defaultPath)) {
-        configPaths.push(defaultPath)
-      }
-    }
-  }
-
-  // Read and parse all config files
-  const allHosts: SshConfigHost[] = []
-  let usedConfigPath: string | undefined
-  let combinedDefaults: SshConfigHost | undefined
-
-  for (const filePath of configPaths) {
-    if (isConfigFileReadable(filePath)) {
-      const content = fs.readFileSync(filePath, 'utf-8')
-      const { hosts, defaults } = parseConfigContent(content)
-
-      // Merge hosts, later configs can override earlier ones
-      for (const host of hosts) {
-        const existingIndex = allHosts.findIndex(h => h.host === host.host)
-        if (existingIndex >= 0) {
-          // Merge options
-          allHosts[existingIndex] = { ...allHosts[existingIndex], ...host }
-        } else {
-          allHosts.push(host)
-        }
-      }
-
-      // Merge defaults (later configs override)
-      if (defaults != null) {
-        if (combinedDefaults != null) {
-          combinedDefaults = { ...combinedDefaults, ...defaults }
-        } else {
-          combinedDefaults = defaults
-        }
-      }
-
-      if (usedConfigPath === undefined) {
-        usedConfigPath = filePath
-      }
-    }
-  }
-
-  return {
-    hosts: allHosts,
-    configPath: usedConfigPath,
-    defaults: combinedDefaults
-  }
-}
-
-/**
- * Load SSH config from a specific path
- */
-export function loadSshConfigFromFile (filePath: string): SshConfig {
-  return loadSshConfig({ configPath: filePath, includeDefaultPaths: false })
-}
-
-/**
- * Get default SSH config path (~/.ssh/config)
- */
 export function getDefaultConfigPath (): string {
   return path.join(os.homedir(), '.ssh', 'config')
 }
 
-/**
- * Resolve SSH config for a specific hostname
- * Matches against exact host, wildcard patterns, and defaults
- */
-export function resolveHost (
-  hosts: SshConfigHost[],
-  hostname: string,
-  defaults?: SshConfigHost
-): SshConfigHost | undefined {
-  // First try exact match
-  const exactMatch = hosts.find(h => h.host === hostname)
-  if (exactMatch != null) {
-    return exactMatch
-  }
-
-  // Then try wildcard patterns
-  const wildcardMatch = hosts.find(h => isWildcardPattern(h.host) && matchHostPattern(h.host, hostname))
-  if (wildcardMatch != null) {
-    return wildcardMatch
-  }
-
-  return undefined
+function expandHome (file: string): string {
+  return file.replace(/^~(?=[/\\]|$)/, () => os.homedir())
 }
 
-/**
- * Get resolved SSH config for a hostname including wildcard and default settings
- */
-export function getResolvedConfig (
-  hosts: SshConfigHost[],
-  hostname: string,
-  defaults?: SshConfigHost
-): SshConfigHost | undefined {
-  const matchedHost = resolveHost(hosts, hostname, defaults)
-  if (matchedHost == null) {
-    return undefined
+function statIfPresent (file: string): fs.Stats | undefined {
+  try {
+    return fs.statSync(file)
+  } catch (error) {
+    // Node 16 still throws ENOTDIR with throwIfNoEntry disabled.
+    const { code } = error as NodeJS.ErrnoException
+    if (code === 'ENOENT' || code === 'ENOTDIR') return undefined
+    throw error
+  }
+}
+
+function includeFiles (pattern: string): string[] {
+  const search = pattern.split('/').join(path.sep)
+  if (search.endsWith(path.sep)) return []
+  const root = path.parse(search).root
+  const parts = search.slice(root.length).split(path.sep)
+  let paths = [root === '' ? path.dirname(getDefaultConfigPath()) : root]
+  if (root === '' && parts[0] === '~') {
+    paths = [os.homedir()]
+    parts.shift()
+  }
+  // SSH expands one path component at a time. Only a leading literal dot
+  // matches hidden entries. A leading ! outside brackets is a filename.
+  // Keep .. for the filesystem to resolve after symlinks and missing paths.
+  function append (dir: string, part: string): string {
+    return (dir.endsWith(path.sep) ? dir : dir + path.sep) + part
+  }
+  for (const part of parts) {
+    if (!isWildcardPattern(part) && !part.includes('[')) {
+      const literal = part.replace(/\\(.)/g, '$1')
+      paths = paths.map(dir => append(dir, literal))
+      continue
+    }
+    const matcher = new Minimatch(part, {
+      nobrace: true, noext: true, noglobstar: true, nonegate: true, nocomment: true
+    }).makeRe()
+    if (matcher === false) return []
+    const dot = part.startsWith('.') || part.startsWith('\\.')
+    paths = paths.flatMap(dir => {
+      if (statIfPresent(dir)?.isDirectory() !== true) return []
+      return fs.readdirSync(dir)
+        .filter(name => (!name.startsWith('.') || dot) && matcher.test(name))
+        .map(name => append(dir, name))
+    })
+  }
+  return paths.filter(file => statIfPresent(file)?.isFile()).sort()
+}
+
+// Match never runs shell commands or performs network lookups. An unsupported
+// condition disables its block until the next Host or Match.
+function matchCriteria (args: string[], alias: string, host: SshConfigHost, defaultUser?: string): boolean {
+  if (args.length === 1 && args[0].toLowerCase() === 'all') return true
+  const fields: Record<string, string> = {
+    host: effectiveHostName(host),
+    originalhost: alias,
+    user: effectiveUser(host.user ?? defaultUser),
+    localuser: localUser()
+  }
+  for (let i = 0; i < args.length; i++) {
+    const negative = args[i].startsWith('!')
+    const criterion = args[i].replace(/^!/, '')
+    const separator = criterion.indexOf('=')
+    const key = (separator < 0 ? criterion : criterion.slice(0, separator)).toLowerCase()
+    if (!Object.prototype.hasOwnProperty.call(fields, key)) return false
+    const pattern = separator < 0 ? args[++i] : criterion.slice(separator + 1)
+    if (pattern == null) return false
+    const fold = key === 'host' || key === 'originalhost'
+    const name = fold ? fields[key].toLowerCase() : fields[key]
+    if (matchesAny((fold ? pattern.toLowerCase() : pattern).split(','), name) === negative) return false
+  }
+  return args.length > 0
+}
+
+interface Section {
+  patterns?: string[]
+  criteria?: string[]
+  // A file inclusion is evaluated at its position within this section.
+  // A string is a host-dependent Include pattern, expanded during resolution.
+  entries: Array<SshConfigHost | Section[] | string>
+}
+
+function section (): Section {
+  return { entries: [] }
+}
+
+function template (pattern: string, entries: SshConfigHost[]): SshConfigHost {
+  const result = combine(pattern, entries)
+  // A prior matching section may disable jumps while allowing commands.
+  // Retain that alternative for lookups after serialization.
+  if (result.proxyJump != null && !/^none$/i.test(result.proxyJump)) {
+    const fallback = entries.find(entry => entry.proxyCommand != null)?.proxyCommand
+    if (fallback != null) result.fallbackProxyCommand = fallback
+  }
+  return result
+}
+
+/** Retain the file sections for jump aliases without a literal Host entry. */
+export function readConfig (options: LoadSshConfigOptions & ToBookmarkOptions): {
+  config: SshConfig
+  resolve: (alias: string, user?: string, port?: number, previousJump?: string) => SshConfigHost
+} {
+  const files = new Map<string, Section[]>()
+  const paths = new Set<string>()
+  const local = address({ host: '' }, options)
+  if (options.configPath != null && options.configPath !== '') paths.add(expandHome(options.configPath))
+  if (options.includeDefaultPaths !== false) paths.add(getDefaultConfigPath())
+
+  function read (file: string, parents: string[]): Section[] {
+    const real = fs.realpathSync.native(file)
+    if (parents.includes(real) || parents.length >= 16) throw new Error('Recursive SSH config Include: ' + file)
+    const cached = files.get(real)
+    if (cached != null) return cached
+    let current = section()
+    const sections = [current]
+    for (const line of fs.readFileSync(real, 'utf8').split(/\r?\n/)) {
+      const parts = /^\s*([^#=\s]+)(?:[ \t]*=[ \t]*|[ \t]+)(.*)$/.exec(line)
+      if (parts == null) continue
+      const key = parts[1].toLowerCase()
+      const args = argumentsOf(parts[2])
+      if (key === 'host' || key === 'match') {
+        current = section()
+        sections.push(current)
+        if (key === 'host') {
+          current.patterns = args
+        } else {
+          current.criteria = args
+        }
+      } else if (key === 'include') {
+        for (const pattern of args) {
+          if (/%[Chjknpr]/.test(pattern.replace(/%%/g, ''))) {
+            current.entries.push(pattern)
+            continue
+          }
+          const expanded = local.expandPath(pattern)
+          if (expanded == null || expanded === '') continue
+          for (const nested of includeFiles(expanded)) current.entries.push(read(nested, [...parents, real]))
+        }
+      } else if (args.length > 0 || (key === 'proxycommand' && parts[2].trim() !== '')) {
+        let entry = current.entries[current.entries.length - 1]
+        // ProxyJump none in an earlier section can suppress a jump while
+        // leaving a subsequent command eligible. Resolve these in order.
+        if (entry == null || typeof entry === 'string' || Array.isArray(entry) || key === 'proxyjump' || key === 'proxycommand') {
+          entry = { host: '*' }
+          current.entries.push(entry)
+        }
+        setOption(entry, key, args, parts[2])
+      }
+    }
+    files.set(real, sections)
+    return sections
   }
 
-  // Start with defaults, then overlay wildcard match, then exact match would override
-  // However, since we already found a match, we use that directly
-  // The matchedHost already has its specific settings
-
-  // If there are defaults, apply them
-  if (defaults != null) {
-    return { ...defaults, ...matchedHost }
+  const documents: Section[][] = []
+  let configPath: string | undefined
+  for (const file of paths) {
+    if (statIfPresent(file)?.isFile() !== true) continue
+    configPath ??= file
+    documents.push(read(file, []))
   }
 
-  return matchedHost
+  function resolve (name: string, user?: string, port?: number, previousJump?: string): { declared: boolean, result: SshConfigHost } {
+    let declared = false
+    let result: SshConfigHost = { host: name }
+    if (user != null) result.user = user
+    if (port != null) result.port = port
+    if (previousJump != null) result.proxyJump = previousJump
+    const active = new Set<Section[]>()
+    function visit (sections: Section[]): void {
+      if (active.has(sections) || active.size >= 16) throw new Error('Recursive SSH config Include for ' + name)
+      active.add(sections)
+      for (const { patterns, criteria, entries } of sections) {
+        if (patterns != null && !matchesAny(patterns, name)) continue
+        if (criteria != null && !matchCriteria(criteria, name, result, options.defaultUsername)) continue
+        if (patterns?.includes(name) === true) declared = true
+        for (const entry of entries) {
+          if (typeof entry === 'string') {
+            const expanded = address(result, options, 'include').expandPath(entry)
+            if (expanded == null || expanded === '') continue
+            for (const file of includeFiles(expanded)) visit(read(file, []))
+          } else if (Array.isArray(entry)) visit(entry)
+          else result = combine(name, [result, entry])
+        }
+      }
+      active.delete(sections)
+    }
+    for (const doc of documents) visit(doc)
+    return { declared, result }
+  }
+
+  const hosts: SshConfigHost[] = []
+  const globals: SshConfigHost[] = []
+  const seen = new Set<string>()
+  // Resolve concrete names once, but retain every wildcard in source order.
+  // Scoped includes may declare aliases without exporting their defaults.
+  function collect (sections: Section[], unconditional = true): void {
+    for (const { patterns, criteria, entries } of sections) {
+      const excludePatterns = (patterns ?? []).filter(p => p.startsWith('!')).map(p => p.slice(1))
+      const global = unconditional && criteria == null &&
+        (patterns == null || (patterns.includes('*') && excludePatterns.length === 0))
+      if (patterns != null) {
+        for (const pattern of patterns) {
+          if (pattern === '' || pattern.startsWith('!')) continue
+          if (isWildcardPattern(pattern)) {
+            if (!unconditional || global) continue
+            const direct = entries.filter((e): e is SshConfigHost => typeof e !== 'string' && !Array.isArray(e))
+            // Earlier global options precede this pattern even after the
+            // parsed list is serialized. Later defaults are applied at lookup.
+            hosts.push({ ...template(pattern, [...globals, ...direct]), excludePatterns })
+          } else if (!seen.has(pattern)) {
+            seen.add(pattern)
+            const { declared, result } = resolve(pattern)
+            if (declared) hosts.push(result)
+          }
+        }
+      }
+      for (const entry of entries) {
+        if (Array.isArray(entry)) collect(entry, global)
+        else if (global && typeof entry !== 'string') globals.push(entry)
+      }
+    }
+  }
+  for (const doc of documents) collect(doc)
+
+  return {
+    config: { hosts, configPath, defaults: globals.length > 0 ? template('*', globals) : undefined },
+    resolve: (alias, user, port, previousJump) => resolve(alias, user, port, previousJump).result
+  }
+}
+
+export function loadSshConfig (options: LoadSshConfigOptions = {}): SshConfig {
+  return readConfig(options).config
+}
+
+export function loadSshConfigFromFile (filePath: string): SshConfig {
+  return loadSshConfig({ configPath: filePath, includeDefaultPaths: false })
 }
