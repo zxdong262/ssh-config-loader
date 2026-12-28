@@ -18,9 +18,17 @@ function expandHome (file: string): string {
 }
 
 function includeFiles (pattern: string): string[] {
-  const search = expandHome(pattern)
-  return globSync(process.platform === 'win32' ? search.replace(/\\/g, '/') : search, {
-    cwd: path.dirname(getDefaultConfigPath()),
+  const cwd = path.dirname(getDefaultConfigPath())
+  const file = path.resolve(cwd, expandHome(pattern))
+  if (!isWildcardPattern(pattern) && !pattern.includes('[')) {
+    return fs.statSync(file, { throwIfNoEntry: false })?.isFile() === true ? [file] : []
+  }
+  // tinyglobby interprets a leading ! as exclusion, even for absolute
+  // patterns once normalized relative to cwd. SSH treats it as a filename.
+  const search = path.relative(cwd, file).split(path.sep).join('/')
+  if (search === '') return []
+  return globSync(search.replace(/^!/, '\\!'), {
+    cwd,
     absolute: true,
     expandDirectories: false,
     globstar: false,
@@ -42,10 +50,11 @@ function matchCriteria (args: string[], alias: string, host: SshConfigHost, defa
   }
   for (let i = 0; i < args.length; i++) {
     const negative = args[i].startsWith('!')
-    const [field, inline] = args[i].replace(/^!/, '').split('=', 2)
-    const key = field.toLowerCase()
+    const criterion = args[i].replace(/^!/, '')
+    const separator = criterion.indexOf('=')
+    const key = (separator < 0 ? criterion : criterion.slice(0, separator)).toLowerCase()
     if (!Object.hasOwn(fields, key)) return false
-    const pattern = inline ?? args[++i]
+    const pattern = separator < 0 ? args[++i] : criterion.slice(separator + 1)
     if (pattern == null) return false
     const fold = key === 'host' || key === 'originalhost'
     const name = fold ? fields[key].toLowerCase() : fields[key]

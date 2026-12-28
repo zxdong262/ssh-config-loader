@@ -110,6 +110,25 @@ describe('reading configuration files', () => {
     expect(convert('Include absent-*\nHost ok')).toHaveLength(1)
   })
 
+  it.each(['', '~/.ssh/'])('treats a leading ! as a filename in %s includes and globs', prefix => {
+    write('.ssh/!profile', 'Port 2345')
+    write('.ssh/!one.conf', 'User from-glob')
+    write('.ssh/other.conf', 'IdentityFile unexpected')
+    const [b] = convert('Host dest\n Include ' + prefix + '!profile ' + prefix + '!*.conf')
+    expect(b).toMatchObject({ port: 2345, username: 'from-glob' })
+    expect(b.privateKeyPath).toBeUndefined()
+  })
+
+  it('ignores an Include that expands to the config directory', () => {
+    expect(convert('Host dest\n Include ~/.ssh/%j\n Port 2201')[0].port).toBe(2201)
+  })
+
+  it('preserves HostKeyAlias case while expanding includes and normalizes it for key files', () => {
+    write('.ssh/Custom-profile.conf', 'Port 1234')
+    const [b] = convert('Host dest\n HostKeyAlias Custom\n Include %k-*.conf\n IdentityFile /keys/%k')
+    expect(b).toMatchObject({ port: 1234, privateKeyPath: '/keys/custom' })
+  })
+
   it('expands variables and per-alias tokens in includes and identity settings', () => {
     vi.stubEnv('CONFIG_ROOT', dir)
     vi.stubEnv('MISSING_PATH', undefined)
@@ -180,6 +199,11 @@ describe('reading configuration files', () => {
     write('.ssh/redirect', 'HostName destination')
     const [b] = convert('Host alias\nMatch host alias\n Include redirect\n Port 2200')
     expect(b).toMatchObject({ host: 'destination', port: 2200 })
+  })
+
+  it('retains equals signs inside an inline Match pattern', () => {
+    const [a, b] = convert('Host a\n User foo=bar\nHost b\n User foo\nMatch user=foo=bar\n Port 4444')
+    expect([a.port, b.port]).toEqual([4444, 22])
   })
 
   it('rejects partial numeric values and timer overflow', () => {

@@ -43,7 +43,7 @@ export function address (config: SshConfigHost, options: ToBookmarkOptions, phas
     r: remoteUser,
     d: os.homedir(),
     get j () { return jump == null || /^none$/i.test(jump) ? '' : parseJump(jump).alias },
-    k: keyAlias == null ? (phase === 'include' ? host : config.host) : String(keyAlias).toLowerCase(),
+    k: phase === 'include' ? String(keyAlias ?? host) : (keyAlias == null ? config.host : String(keyAlias).toLowerCase()),
     get u () { return localUser() },
     get l () { return os.hostname() },
     get L () { return os.hostname().split('.')[0] },
