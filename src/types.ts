@@ -3,12 +3,15 @@
  */
 export interface SshConfigHost {
   host: string
+  /** Negated patterns on a wildcard Host line. */
+  excludePatterns?: string[]
   hostName?: string
   port?: number
   user?: string
   identityFile?: string
   identityFileList?: string[]
   certificateFile?: string
+  certificateFileList?: string[]
   proxyCommand?: string
   proxyJump?: string
   proxyJumpList?: string[]
@@ -29,6 +32,8 @@ export interface SshConfigHost {
   compress?: string
   connectionAttempts?: number
   connectTimeout?: number
+  clearAllForwardings?: string
+  permitRemoteOpen?: string
   tcpKeepAlive?: string
   controlMaster?: string
   controlPath?: string
@@ -63,6 +68,10 @@ export interface SshConfigHost {
     bindAddress?: string
     port: number
   }>
+  remoteDynamicForward?: Array<{
+    bindAddress?: string
+    port: number
+  }>
   extraOptions?: Record<string, string | number | undefined>
 }
 
@@ -81,16 +90,12 @@ export interface SshConfig {
 /**
  * Electerm Bookmark SSH Type
  */
-export interface ElectermBookmarkSsh {
+export interface ElectermBookmarkSsh extends SshCredentials {
   type: 'ssh'
   host: string
   port?: number
   username: string
   password?: string
-  privateKey?: string
-  privateKeyPath?: string
-  passphrase?: string
-  certificate?: string
   authType?: 'password' | 'privateKey' | 'profiles'
   profile?: string
   title?: string
@@ -108,21 +113,19 @@ export interface ElectermBookmarkSsh {
     sshTunnelRemotePort?: number
     name?: string
   }>
-  connectionHoppings?: Array<{
+  connectionHoppings?: Array<SshCredentials & {
     id?: string
     host: string
     port?: number
     username?: string
     password?: string
-    privateKey?: string
-    passphrase?: string
-    certificate?: string
     authType?: string
     profile?: string
   }>
   hasHopping?: boolean
-  useSshAgent?: boolean
-  sshAgent?: string
+  agentForward?: boolean
+  compress?: string[]
+  readyTimeout?: number
   serverHostKey?: string[]
   cipher?: string[]
   keepaliveInterval?: number
@@ -144,6 +147,18 @@ export interface ElectermBookmarkSsh {
   setEnv?: string
   color?: string
   interactiveValues?: string
+}
+
+interface SshCredentials {
+  privateKey?: string
+  privateKeyPath?: string
+  identityFiles?: string[]
+  passphrase?: string
+  certificate?: string
+  certificatePath?: string
+  useSshAgent?: boolean
+  sshAgent?: string
+  identitiesOnly?: boolean
 }
 
 /**
@@ -172,6 +187,9 @@ export interface LoadSshConfigOptions {
  * Options for converting to electerm bookmark
  */
 export interface ToBookmarkOptions {
+  /** Set to false to keep key paths without embedding private key contents. */
+  readIdentityFiles?: boolean
+
   /**
    * Default username to use if not specified in config
    */

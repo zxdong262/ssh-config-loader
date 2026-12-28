@@ -3,14 +3,19 @@
   "version": "1.1.2",
   "description": "A library to read SSH config and convert to electerm bookmark format",
   "type": "module",
-  "main": "./dist/cjs/index.js",
+  "main": "./dist/cjs/index.cjs",
   "module": "./dist/esm/index.js",
   "types": "./dist/esm/index.d.ts",
   "exports": {
     ".": {
-      "import": "./dist/esm/index.js",
-      "require": "./dist/cjs/index.cjs",
-      "types": "./dist/esm/index.d.ts"
+      "import": {
+        "types": "./dist/esm/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.cjs"
+      }
     }
   },
   "files": [
@@ -22,14 +27,18 @@
   ],
   "scripts": {
     "dev": "vite",
-    "build": "npm run build:esm && npm run build:cjs",
+    "build": "npm run build:esm && npm run build:cjs && npm run build:types",
     "build:esm": "vite build --config build/vite.config.esm.ts",
     "build:cjs": "vite build --config build/vite.config.cjs.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "lint": "ts-standard 'src/**/*.ts'",
     "lint:fix": "ts-standard 'src/**/*.ts' --fix",
-    "format": "ts-standard 'src/**/*.ts' --format"
+    "format": "ts-standard 'src/**/*.ts' --format",
+    "build:types": "tsc --emitDeclarationOnly --declarationMap false --outDir dist/esm && node build/cjs-types.mjs",
+    "prepack": "npm run build",
+    "typecheck": "tsc -p build/tsconfig.test.json --noEmit",
+    "test:package": "npm run build && node build/test-package.mjs"
   },
   "keywords": [
     "ssh",
@@ -42,9 +51,12 @@
   "license": "MIT",
   "devDependencies": {
     "@types/node": "^22.10.0",
+    "ts-standard": "^12.0.2",
     "typescript": "^5.7.0",
     "vite": "^7.3.1",
-    "vitest": "^2.1.0",
-    "ts-standard": "^12.0.2"
+    "vitest": "^2.1.0"
+  },
+  "dependencies": {
+    "tinyglobby": "0.2.15"
   }
 }

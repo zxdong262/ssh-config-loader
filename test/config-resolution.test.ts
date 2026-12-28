@@ -1,0 +1,288 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  getResolvedConfig, loadAndConvert, loadSshConfigFromFile, resolveHost,
+  sshConfigHostToBookmark, sshConfigToBookmarks
+} from '../src/index.js'
+
+let dir: string
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'loader-'))
+  vi.stubEnv('HOME', dir)
+  vi.stubEnv('USERPROFILE', dir)
+  mkdirSync(join(dir, '.ssh'))
+})
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+  rmSync(dir, { recursive: true, force: true })
+})
+
+function write (name: string, data: string): string {
+  const file = join(dir, name)
+  writeFileSync(file, data)
+  return file
+}
+
+function convert (text: string) {
+  return loadAndConvert({ configPath: write('config', text), includeDefaultPaths: false, readIdentityFiles: false })
+}
+
+describe('reading configuration files', () => {
+  it('handles global options, multi-alias blocks, repeated blocks and negated patterns', () => {
+    const bookmarks = convert([
+      'ServerAliveInterval 1m30s',
+      'Host dev-* !dev-db',
+      '  User project',
+      '  IdentityFile ~/.ssh/%n',
+      'Host dev-app dev-db # production hosts',
+      '  HostName %h.example.test',
+      '  User operations',
+      '  User ignored',
+      '  IdentityFile "/path with spaces/#file" # note',
+      'Host dev-app',
+      '  Port=2222',
+      'Host *',
+      '  Port 22',
+      '  ServerAliveCountMax 4',
+      'Host *',
+      '  ConnectTimeout 2m'
+    ].join('\n'))
+    expect(bookmarks).toMatchObject([
+      {
+        title: 'dev-app', host: 'dev-app.example.test', username: 'project', port: 2222,
+        identityFiles: ['~/.ssh/dev-app', '/path with spaces/#file']
+      },
+      { title: 'dev-db', username: 'operations', port: 22, privateKeyPath: '/path with spaces/#file' }
+    ])
+    for (const b of bookmarks) {
+      expect(b).toMatchObject({ keepaliveInterval: 90000, keepaliveCountMax: 4, readyTimeout: 120000 })
+    }
+  })
+
+  it('keeps the first value across files and merges extra options without truncating them', () => {
+    write('.ssh/config', 'Host shared\n User default\n Port 2222\n Custom 10.2.0.3')
+    const configPath = write('custom', 'Host shared\n User first\n Other 10ms')
+    const [b] = loadAndConvert({ configPath })
+    expect(b).toMatchObject({ username: 'first', port: 2222 })
+    expect(b.description).toContain('custom=10.2.0.3')
+    expect(b.description).toContain('other=10ms')
+  })
+
+  it('keeps the parser output in declaration order and safe to pass over IPC', () => {
+    const file = write('ordered', 'Host before\nHost dev-* !dev-no\n User dev\nHost dev-no dev-yes\nHost before\n Port 4422')
+    const config = structuredClone(loadSshConfigFromFile(file))
+    expect(config.hosts.map(h => h.host)).toEqual(['before', 'dev-*', 'dev-no', 'dev-yes'])
+    expect(config.hosts[0].port).toBe(4422)
+    expect(getResolvedConfig(config.hosts, 'dev-no')?.user).toBeUndefined()
+    expect(getResolvedConfig(config.hosts, 'dev-yes')?.user).toBe('dev')
+  })
+
+  it('expands relative and quoted includes in lexical order and restores the parent block', () => {
+    write('.ssh/20.conf', 'Host server\n User second')
+    write('.ssh/10.conf', 'Host server\n User first')
+    write('.ssh/options file', 'Port 2222\nHost other\n User unexpected')
+    const bookmarks = convert([
+      'Include *.conf',
+      'Host server',
+      '  Include "~/.ssh/options file"',
+      '  HostName example.test',
+      'Host other',
+      '  User separate'
+    ].join('\n'))
+    expect(bookmarks).toMatchObject([
+      { title: 'server', username: 'first', port: 2222, host: 'example.test' },
+      { title: 'other', username: 'separate', port: 22 }
+    ])
+  })
+
+  it('detects recursive includes and tolerates missing patterns', () => {
+    write('.ssh/loop', 'Include loop')
+    expect(() => convert('Include loop')).toThrow(/Recursive/)
+    expect(convert('Include absent-*\nHost ok')).toHaveLength(1)
+  })
+
+  it('respects Match boundaries, quoted arguments, comments and case-sensitive users', () => {
+    const [one, two] = convert([
+      'Host "server one" two',
+      '  User Alice',
+      'Match OriginalHost TWO user=Alice',
+      '  Port 2000',
+      'Match user=alice',
+      '  HostName unexpected',
+      'Match exec "ignored command"',
+      '  User never',
+      '  IdentityFile unexpected',
+      'Match all',
+      '  ConnectTimeout 2m5s'
+    ].join('\n'))
+    expect(one).toMatchObject({ host: 'server one', port: 22, readyTimeout: 125000 })
+    expect(two).toMatchObject({ host: 'two', port: 2000, readyTimeout: 125000 })
+    expect(one.privateKeyPath).toBeUndefined()
+    expect(two.privateKeyPath).toBeUndefined()
+  })
+
+  it('keeps Match active after an include changes a field used by its condition', () => {
+    write('.ssh/redirect', 'HostName destination')
+    const [b] = convert('Host alias\nMatch host alias\n Include redirect\n Port 2200')
+    expect(b).toMatchObject({ host: 'destination', port: 2200 })
+  })
+
+  it('rejects partial numeric values and timer overflow', () => {
+    const [b] = convert('Host invalid\n Port 22oops\n Port 4422\n ServerAliveInterval 30w\n ConnectTimeout 12foo\n ServerAliveCountMax 0')
+    expect(b.port).toBe(4422)
+    expect(b.keepaliveCountMax).toBe(0)
+    expect(b.keepaliveInterval).toBeUndefined()
+    expect(b.readyTimeout).toBeUndefined()
+  })
+
+  it('resolves aliases without converting pattern entries into literal destinations', () => {
+    const hosts = [{ host: 'a.*', user: 'team' }, { host: 'a.?', port: 2222 }, { host: 'a.b', hostName: 'server' }]
+    const defaults = { host: '*', user: 'fallback', serverAliveInterval: 15 }
+    expect(resolveHost(hosts, 'a.b')).toBe(hosts[2])
+    expect(resolveHost(hosts, 'axb', defaults)).toBe(defaults)
+    expect(getResolvedConfig(hosts, 'a.b', defaults)).toMatchObject({
+      host: 'a.b', hostName: 'server', user: 'team', port: 2222, serverAliveInterval: 15
+    })
+    expect(getResolvedConfig(hosts, 'a.c')?.host).toBe('a.c')
+    expect(getResolvedConfig([], 'other')).toBeUndefined()
+    expect(sshConfigToBookmarks([hosts[2]], { hosts })).toHaveLength(1)
+  })
+})
+
+describe('bookmark conversion', () => {
+  it('uses the credentials for each hop, including explicit user and port overrides', () => {
+    const key = write('destination.key', 'test destination key')
+    const jumpKey = write('jump.key', 'test jump key')
+    const configPath = write('config', [
+      'Host gateway',
+      '  HostName relay.example.test',
+      '  User default',
+      '  Port 2200',
+      '  IdentityFile "' + jumpKey + '"',
+      '  IdentityAgent none',
+      'Host destination',
+      '  User service',
+      '  IdentityFile "' + key + '"',
+      '  ProxyJump ops@gateway:4444,ssh://guest@[::1]:2222'
+    ].join('\n'))
+    const [, b] = loadAndConvert({ configPath, includeDefaultPaths: false })
+    expect(b.privateKey).toBe('test destination key')
+    expect(b.connectionHoppings).toMatchObject([
+      { host: 'relay.example.test', username: 'ops', port: 4444, privateKey: 'test jump key', useSshAgent: false },
+      { host: '::1', port: 2222, username: 'guest' }
+    ])
+    expect(b.connectionHoppings?.[1].privateKey).toBeUndefined()
+    expect(b.identityFiles).toBeUndefined()
+    expect(b.privateKeyPath).toBeUndefined()
+  })
+
+  it('resolves nested jump hosts and detects cycles', () => {
+    const [dest] = convert('Host dest\n ProxyJump relay\nHost relay\n ProxyJump entry\nHost entry\n HostName entry.example')
+    expect(dest.connectionHoppings?.map(h => h.host)).toEqual(['entry.example', 'relay'])
+    expect(() => convert('Host a\n ProxyJump b\nHost b\n ProxyJump a')).toThrow(/Recursive ProxyJump/)
+  })
+
+  it('does not reuse the destination user for an unconfigured jump in a file', () => {
+    const [b] = convert('Host target\n User service-account\n ProxyJump gateway')
+    expect(b.username).toBe('service-account')
+    expect(b.connectionHoppings).toMatchObject([{ host: 'gateway', username: '' }])
+  })
+
+  it('uses the jump user, port and alias in Match conditions and file paths', () => {
+    const [b] = convert([
+      'Host target',
+      '  ProxyJump ops@relay-%n:2400',
+      'Host relay-*',
+      '  HostName %h.example',
+      'Match originalhost relay-* user ops',
+      '  IdentityFile ~/.ssh/%r-%h-%p'
+    ].join('\n'))
+    expect(b.connectionHoppings).toMatchObject([{
+      host: 'relay-target.example', username: 'ops', port: 2400,
+      privateKeyPath: '~/.ssh/ops-relay-target.example-2400'
+    }])
+  })
+
+  it('keeps agent forwarding opt-in and honors explicit compression settings', () => {
+    const [a, b, c] = convert([
+      'Host a', ' ForwardAgent YES', ' Compression yes',
+      'Host b', ' IdentityAgent none', ' ForwardAgent yes', ' Compression no',
+      'Host c', ' IdentityAgent /agent'
+    ].join('\n'))
+    expect(a).toMatchObject({ useSshAgent: true, agentForward: true, compress: ['zlib@openssh.com', 'none'] })
+    expect(b).toMatchObject({ useSshAgent: false, agentForward: false, compress: ['none'] })
+    expect(c.agentForward).toBeUndefined()
+  })
+
+  it('resolves a jump through a scoped include even when it has no literal host entry', () => {
+    write('.ssh/relay', 'User from-include\nPort 5555')
+    const [b] = convert('Host dest\n ProxyJump edge-us\nHost edge-*\n Include relay')
+    expect(b.connectionHoppings).toMatchObject([{ host: 'edge-us', username: 'from-include', port: 5555 }])
+  })
+
+  it('honors the first proxy setting including explicit none', () => {
+    const [a, b, c] = convert([
+      'Host a', ' ProxyJump NoNe', ' ProxyCommand ignored',
+      'Host b', ' ProxyCommand nc -X connect %h %p', ' ProxyJump ignored',
+      'Host c', ' ProxyJump jumphost', ' ProxyCommand ignored'
+    ].join('\n'))
+    expect(a.connectionHoppings).toBeUndefined()
+    expect(a.description).toBeUndefined()
+    expect(b.connectionHoppings).toBeUndefined()
+    expect(b.description).toContain('nc -X connect %h %p')
+    expect(c.connectionHoppings).toMatchObject([{ host: 'jumphost' }])
+    expect(c.description).toBeUndefined()
+  })
+
+  it('keeps public key paths and agent settings separate from forwarding', () => {
+    const [b] = convert('Host target\n IdentityFile signer.pub\n IdentityAgent /agent\n IdentitiesOnly yes\n ForwardAgent no')
+    expect(b).toMatchObject({
+      identityFiles: ['signer.pub'], sshAgent: '/agent', useSshAgent: true, identitiesOnly: true, agentForward: false
+    })
+    expect(b.privateKey).toBeUndefined()
+    expect(b.privateKeyPath).toBeUndefined()
+  })
+
+  it('honors a single identityFile passed directly and reads multiple certificates', () => {
+    const key = write('private', 'placeholder')
+    const a = write('a', 'first')
+    const b = write('b', 'second')
+    const host = { host: 'test', identityFile: key, certificateFileList: [a, b] }
+    expect(sshConfigHostToBookmark(host)).toMatchObject({ privateKey: 'placeholder', certificate: 'first\nsecond' })
+    expect(sshConfigHostToBookmark(host, { readIdentityFiles: false }).privateKeyPath).toBe(key)
+    expect(sshConfigHostToBookmark(host, { readIdentityFiles: false }).privateKey).toBeUndefined()
+  })
+
+  it('handles bracketed IPv6 in all four forwarding modes and omits invalid ports', () => {
+    const [b] = convert([
+      'Host relay',
+      ' LocalForward [::1]:8080 [2001:db8::1]:80',
+      ' RemoteForward [::1]:9000 [::1]:3000',
+      ' DynamicForward [::1]:1080',
+      ' RemoteForward [::1]:1081',
+      ' DynamicForward 65536',
+      ' RemoteForward 1000 host:0'
+    ].join('\n'))
+    expect(b.sshTunnels).toMatchObject([
+      { sshTunnel: 'forwardLocalToRemote', sshTunnelLocalHost: '::1', sshTunnelRemoteHost: '2001:db8::1', sshTunnelRemotePort: 80 },
+      { sshTunnel: 'forwardRemoteToLocal', sshTunnelRemoteHost: '::1', sshTunnelRemotePort: 9000, sshTunnelLocalHost: '::1', sshTunnelLocalPort: 3000 },
+      { sshTunnel: 'dynamicForward', sshTunnelLocalHost: '::1', sshTunnelLocalPort: 1080 },
+      { sshTunnel: 'remoteDynamicForward', sshTunnelRemoteHost: '::1', sshTunnelRemotePort: 1081 }
+    ])
+  })
+
+  it('honors forwarding restrictions and accumulates forwards without duplicates', () => {
+    const [a, b] = convert('Host a\n ClearAllForwardings yes\nHost b\n PermitRemoteOpen none\nHost *\n RemoteForward 1080\n LocalForward 2000 localhost:22\n LocalForward 2000 localhost:22')
+    expect(a.sshTunnels).toBeUndefined()
+    expect(b.sshTunnels).toMatchObject([{ sshTunnel: 'forwardLocalToRemote' }])
+  })
+
+  it('parses without loading identity contents', () => {
+    const config = loadSshConfigFromFile(write('ssh', 'Host a\n IdentityFile ~/.ssh/id_rsa'))
+    expect(config.hosts[0].identityFileList).toEqual(['~/.ssh/id_rsa'])
+  })
+})

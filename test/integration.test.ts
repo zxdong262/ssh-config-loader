@@ -36,8 +36,6 @@ Host server2
         defaultUsername: 'default'
       })
 
-      console.log('Test 1 - Basic conversion result:', JSON.stringify(bookmarks, null, 2))
-
       expect(bookmarks).toHaveLength(2)
       expect(bookmarks[0].type).toBe('ssh')
       expect(bookmarks[0].host).toBe('192.168.1.100')
@@ -86,8 +84,6 @@ Host server1
         defaultUsername: 'myuser'
       })
 
-      console.log('Test 2 - Default username result:', JSON.stringify(bookmarks, null, 2))
-
       expect(bookmarks).toHaveLength(1)
       expect(bookmarks[0].username).toBe('myuser')
     })
@@ -104,8 +100,6 @@ Host server1
         includeDefaultPaths: false,
         defaultPort: 2200
       })
-
-      console.log('Test 3 - Default port result:', JSON.stringify(bookmarks, null, 2))
 
       expect(bookmarks).toHaveLength(1)
       expect(bookmarks[0].port).toBe(2200)

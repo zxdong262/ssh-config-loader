@@ -9,7 +9,7 @@ import type {
 } from './types.js'
 
 // Parser
-import { loadSshConfig, loadSshConfigFromFile, getDefaultConfigPath, resolveHost, getResolvedConfig } from './parser.js'
+import { loadSshConfig, loadSshConfigFromFile, getDefaultConfigPath, resolveHost, getResolvedConfig, readConfig } from './parser.js'
 
 // Converter
 import {
@@ -50,19 +50,9 @@ export {
  * Load SSH config and convert to electerm bookmarks
  */
 export function loadAndConvert (
-  options: {
-    configPath?: string
-    includeDefaultPaths?: boolean
-  } & ToBookmarkOptions = {}
+  options: LoadSshConfigOptions & ToBookmarkOptions = {}
 ): ElectermBookmarkSsh[] {
-  const { defaultUsername, defaultPort, ...loadOptions } = options
-
-  const config = loadSshConfig(loadOptions)
-
-  return sshConfigToBookmarks(config.hosts, {
-    defaultUsername,
-    defaultPort,
-    defaults: config.defaults,
-    hosts: config.hosts
-  })
+  const { config, resolve } = readConfig(options)
+  // Concrete entries already include every matching section in file order.
+  return sshConfigToBookmarks(config.hosts, { ...options, resolve, hosts: [] })
 }

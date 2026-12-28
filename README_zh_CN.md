@@ -12,7 +12,7 @@
 
 ## 特性
 
-- 完整支持所有常见 SSH 配置选项
+- 解析 SSH 主机别名、匹配规则、包含文件和常用连接选项
 - 将 SSH 配置转换为 electerm-bookmark 格式
 - 支持自定义配置文件路径
 - 支持 TypeScript
@@ -33,15 +33,21 @@ import { loadSshConfig, loadAndConvert, sshConfigHostToBookmark } from 'ssh-conf
 const bookmarks = loadAndConvert()
 
 // 指定自定义配置路径
-const bookmarks = loadAndConvert({
+const custom = loadAndConvert({
   configPath: '/path/to/config',
+  includeDefaultPaths: false,
+  readIdentityFiles: false,
   defaultUsername: 'myuser',
   defaultPort: 22
 })
 
 // 手动解析和转换
-const config = loadSshConfig({ configPath: '/path/to/config' })
-const bookmark = sshConfigHostToBookmark(config.hosts[0])
+const config = loadSshConfig({ configPath: '/path/to/config', includeDefaultPaths: false })
+const entry = config.hosts.find(h => h.host === 'my-server')
+if (entry) {
+  const bookmark = sshConfigHostToBookmark(entry, { ...config, readIdentityFiles: false })
+  console.log(bookmark.title)
+}
 ```
 
 ## API
@@ -74,27 +80,28 @@ const bookmark = sshConfigHostToBookmark(config.hosts[0])
 
 **参数：**
 - `host: SshConfigHost` - SSH 配置主机条目
-- `options?: ToBookmarkOptions` - 转换选项
+- `options?: SshConfigHostToBookmarkOptions` - 转换选项
 
 **返回：** `ElectermBookmarkSsh`
 
-## 支持的 SSH 配置选项
+## 解析与转换
 
-- Host、HostName、Port、User
-- IdentityFile（支持多个密钥）
-- ProxyJump（SSH 跳板机）
-- ProxyCommand
-- ForwardAgent
-- ServerAliveInterval、ServerAliveCountMax
-- Compression
-- ConnectionAttempts、ConnectTimeout
-- TCPKeepAlive
-- ControlMaster、ControlPath、ControlPersist
-- 等等...
+- 配置文件遵循 [OpenSSH 的配置顺序](https://man.openbsd.org/ssh_config)。普通选项采用第一个匹配值，密钥、证书和端口转发按声明顺序累加。自定义文件优先于默认文件。设置 `includeDefaultPaths: false` 可仅读取自定义文件及其包含的文件。
+- `Host` 支持多个别名、`*`、`?` 和排除规则，如 `Host web-* !web-test`。只有具体别名会生成书签。`Include` 支持多文件、通配符和嵌套作用域。相对路径以 `~/.ssh` 为基准。
+- `Match` 支持 `all`、`host`、`originalhost`、`user` 和 `localuser`，其他条件对应的配置块会被跳过。库不会执行命令。`ProxyCommand` 仅记录在描述中，连接前请检查此类书签。
+- `ProxyJump` 支持多级跳板、SSH URI、指定用户名和端口、带方括号的 IPv6 地址以及 `none`。各跳板使用自己的密钥和代理配置。跳板依赖条件规则或包含文件时，请使用 `loadAndConvert`。循环包含和循环跳板会抛出错误。
+- 处理内存中的条目时，`resolveHost(hosts, name, defaults?)` 查找匹配条目，`getResolvedConfig` 还会合并通配符规则和默认值。`sshConfigToBookmarks(entries, { hosts })` 仅转换选中的条目，使用 `hosts` 查找相关配置。
+- 书签支持代理转发、压缩、保活间隔、连接超时、TCP 转发和本地或远程 SOCKS 转发。默认绑定地址为 `127.0.0.1`。暂不支持 Unix 套接字和服务器动态分配端口。书签无法执行 `PermitRemoteOpen` 限制，因此会跳过目标受限的远程 SOCKS 转发。
+
+### 密钥文件
+
+请使用可信配置。默认转换可能将单个可读私钥和证书内容嵌入书签，请避免打印转换结果。设置 `readIdentityFiles: false` 可保留路径而不读取密钥和证书文件。多个身份文件按顺序保存路径。仅保留路径时，书签可以保存一个证书路径。`loadSshConfig` 仅读取配置文件。
 
 ## NPM 脚本
 
-- `npm run build` - 构建 ESM 和 CJS
+- `npm run build` - 构建 ESM、CommonJS 及类型声明
+- `npm run typecheck` - 检查源码和测试的类型
+- `npm run test:package` - 验证两种入口及其 TypeScript 声明
 - `npm run test` - 运行测试
 - `npm run lint` - 代码检查
 - `npm run lint:fix` - 自动修复代码问题

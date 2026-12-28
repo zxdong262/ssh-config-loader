@@ -1,344 +1,215 @@
 import * as fs from 'node:fs'
-import * as path from 'node:path'
 import * as os from 'node:os'
+import { portNumber } from './options.js'
+import { getResolvedConfig, isWildcardPattern } from './resolver.js'
 import type { SshConfigHost, ElectermBookmarkSsh, ToBookmarkOptions } from './types.js'
 
-interface KeyResult {
-  content?: string
-  path?: string
+export interface SshConfigHostToBookmarkOptions extends ToBookmarkOptions {
+  defaults?: SshConfigHost
+  /** Additional hosts to consult when resolving patterns and jump hosts. */
+  hosts?: SshConfigHost[]
+  /** File-backed resolution for jumps, including aliases without a Host entry. */
+  resolve?: (alias: string, user?: string) => SshConfigHost
 }
 
-function isWildcardPattern (pattern: string): boolean {
-  return pattern.includes('*') || pattern.includes('?')
+function generateId (): string {
+  return Date.now().toString() + '-' + Math.random().toString(36).substring(2, 9)
 }
 
-function matchHostPattern (pattern: string, hostname: string): boolean {
-  const regexPattern = pattern
-    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-    .replace(/\*/g, '.*')
-    .replace(/\?/g, '.')
-
+function fileContents (file: string): string | undefined {
+  const expanded = file.replace(/^~(?=[/\\]|$)/, () => os.homedir())
   try {
-    const regex = new RegExp(`^${regexPattern}$`)
-    return regex.test(hostname)
+    if (fs.statSync(expanded).isFile()) return fs.readFileSync(expanded, 'utf8')
   } catch {
-    return false
+    // Keep paths to keys that are not currently available.
   }
+  return undefined
 }
 
-/**
- * Find a host config by name (host alias)
- * Used to resolve jump host details
- */
-function findHostByName (hosts: SshConfigHost[], name: string): SshConfigHost | undefined {
-  return hosts.find(h => h.host === name)
+function enabled (value?: string): boolean {
+  return /^(yes|true)$/i.test(value ?? '')
 }
 
-/**
- * Apply wildcard defaults to a host
- * defaults fill in missing properties from host
- */
-function applyDefaults (host: SshConfigHost, defaults?: SshConfigHost): SshConfigHost {
-  if (defaults == null) return host
+function address (config: SshConfigHost, options: ToBookmarkOptions): {
+  host: string
+  port: number
+  username: string
+  expand: (name: string) => string
+} {
+  const host = (config.hostName ?? config.host).replace(/%[%h]/g, t => t === '%%' ? '%' : config.host)
+  const port = config.port ?? options.defaultPort ?? 22
+  const username = config.user ?? options.defaultUsername ?? ''
+  const tokens: Record<string, string> = { '%': '%', h: host, n: config.host, p: String(port), r: username, d: os.homedir() }
+  const expand = (name: string): string => name.replace(/%([%hnprd])/g, (_, key: string) => tokens[key])
+  return { host, port, username, expand }
+}
 
-  // Start with defaults, then overlay host-specific values
-  // This ensures host-specific values take precedence
-  const result: SshConfigHost = { ...defaults }
+function endpoint (config: SshConfigHost, options: ToBookmarkOptions): ElectermBookmarkSsh {
+  const { host, port, username, expand } = address(config, options)
+  const result: ElectermBookmarkSsh = { type: 'ssh', host, port, username, authType: 'privateKey' }
+  const files = (config.identityFileList ?? []).filter(f => f !== 'none' && f !== '').map(expand)
+  // Retain the legacy single-key snapshot. Multiple files and public-only
+  // agent identities need their paths and declaration order at connection time.
+  const first = files.find(file => !file.endsWith('.pub'))
+  if (first != null) {
+    const key = options.readIdentityFiles !== false && files.length === 1 ? fileContents(first) : undefined
+    if (key != null) result.privateKey = key
+    else result.privateKeyPath = first
+  }
+  if (files.length > 1 || (config.identityFileList != null && first == null)) result.identityFiles = files
 
-  for (const key of Object.keys(host) as Array<keyof SshConfigHost>) {
-    const value = host[key]
-    if (value !== undefined) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      ;(result as any)[key] = value
-    }
+  const certificates = (config.certificateFileList ?? []).filter(f => f !== 'none' && f !== '').map(expand)
+  if (options.readIdentityFiles === false) {
+    if (certificates.length > 0) result.certificatePath = certificates[0]
+  } else {
+    const contents = certificates.map(fileContents).filter(s => s != null && s !== '')
+    if (contents.length > 0) result.certificate = contents.join('\n')
   }
 
-  // Handle extraOptions specially - merge, with host overriding defaults
-  if (defaults.extraOptions != null && host.extraOptions != null) {
-    result.extraOptions = { ...defaults.extraOptions, ...host.extraOptions }
-  } else if (host.extraOptions != null) {
-    result.extraOptions = host.extraOptions
+  if (config.identityAgent != null && config.identityAgent !== '') {
+    result.sshAgent = expand(config.identityAgent)
+    result.useSshAgent = !/^none$/i.test(config.identityAgent)
   }
-
+  if (config.identitiesOnly != null) result.identitiesOnly = enabled(config.identitiesOnly)
+  else if (config.identityFileList != null) result.identitiesOnly = false
   return result
 }
 
-/**
- * Generate a unique ID
- */
-function generateId (): string {
-  return `${Date.now()}-${Math.random().toString(36).substring(2, 9)}`
+function parseJump (value: string): { alias: string, user?: string, port?: number } {
+  const uri = /^ssh:\/\//i.test(value)
+  const authority = uri ? value.slice(6).replace(/\/$/, '') : value
+  const match = /^(?:([^@:\s/]+)@)?(?:\[([^\]\s]+)\]|([^@:\s/[\]]+))(?::(\d+))?$/.exec(authority)
+  const port = match?.[4] == null ? undefined : portNumber(match[4])
+  if (match == null || (match[4] != null && port == null)) throw new Error('Invalid ProxyJump target')
+  const user = uri && match[1] != null ? decodeURIComponent(match[1]) : match[1]
+  return { alias: match[2] ?? match[3], user, port }
 }
 
-/**
- * Read private key or certificate content
- */
-function readPrivateKey (keyPath: string): KeyResult {
-  if (keyPath === '') return {}
-
-  try {
-    // Expand ~ to home directory
-    const expandedPath = keyPath.startsWith('~')
-      ? path.join(os.homedir(), keyPath.slice(2))
-      : keyPath
-
-    if (fs.existsSync(expandedPath)) {
-      return { content: fs.readFileSync(expandedPath, 'utf-8') }
-    }
-  } catch {
-    // Return the path itself if we can't read it
+function jumpHosts (
+  target: SshConfigHost,
+  options: SshConfigHostToBookmarkOptions
+): NonNullable<ElectermBookmarkSsh['connectionHoppings']> {
+  const route: NonNullable<ElectermBookmarkSsh['connectionHoppings']> = []
+  const visited = new Set([target.host])
+  let current = target
+  while (true) {
+    const jumps = current.proxyJumpList ?? current.proxyJump?.split(',') ?? []
+    if (jumps.length === 0 || (jumps.length === 1 && /^none$/i.test(jumps[0]))) return route
+    const { expand } = address(current, options)
+    const group = jumps.map(value => {
+      const { alias, user, port } = parseJump(expand(value.trim()))
+      const resolved = options.resolve?.(alias, user) ??
+        getResolvedConfig(options.hosts ?? [], alias, options.defaults) ?? { host: alias }
+      // File-based jumps resolve independently. Keep the historical username
+      // fallback for callers converting an isolated host object.
+      const config = {
+        ...resolved,
+        user: user ?? resolved.user ?? options.defaultUsername ?? (options.resolve == null ? target.user : undefined),
+        port: port ?? resolved.port
+      }
+      const hop = endpoint(config, options)
+      const { type, ...fields } = hop
+      return { config, fields: { ...fields, id: generateId() } }
+    })
+    // In a comma-separated chain only the first hop may supply a preceding jump.
+    current = group[0].config
+    if (visited.has(current.host) || visited.size > 32) throw new Error('Recursive ProxyJump for ' + target.host)
+    visited.add(current.host)
+    route.unshift(...group.map(entry => entry.fields))
   }
-  return { path: keyPath }
 }
 
-/**
- * Options for converting SSH config host to bookmark
- */
-export interface SshConfigHostToBookmarkOptions extends ToBookmarkOptions {
-  /**
-   * Wildcard defaults (Host *)
-   */
-  defaults?: SshConfigHost
-  /**
-   * All hosts in the config (for resolving jump host details)
-   */
-  hosts?: SshConfigHost[]
+function tunnels (config: SshConfigHost): NonNullable<ElectermBookmarkSsh['sshTunnels']> {
+  const results: NonNullable<ElectermBookmarkSsh['sshTunnels']> = []
+  if (enabled(config.clearAllForwardings)) return results
+  for (const forward of config.localForward ?? []) {
+    results.push({
+      id: generateId(),
+      sshTunnel: 'forwardLocalToRemote',
+      sshTunnelLocalHost: forward.bindAddress ?? '127.0.0.1',
+      sshTunnelLocalPort: forward.port,
+      sshTunnelRemoteHost: forward.host,
+      sshTunnelRemotePort: forward.hostPort
+    })
+  }
+  for (const forward of config.remoteForward ?? []) {
+    results.push({
+      id: generateId(),
+      sshTunnel: 'forwardRemoteToLocal',
+      sshTunnelRemoteHost: forward.bindAddress ?? '127.0.0.1',
+      sshTunnelRemotePort: forward.port,
+      sshTunnelLocalHost: forward.host,
+      sshTunnelLocalPort: forward.hostPort
+    })
+  }
+  for (const forward of config.dynamicForward ?? []) {
+    results.push({
+      id: generateId(),
+      sshTunnel: 'dynamicForward',
+      sshTunnelLocalHost: forward.bindAddress ?? '127.0.0.1',
+      sshTunnelLocalPort: forward.port
+    })
+  }
+  // A bookmark cannot enforce a PermitRemoteOpen destination allowlist.
+  if (config.permitRemoteOpen == null || /^any$/i.test(config.permitRemoteOpen)) {
+    for (const forward of config.remoteDynamicForward ?? []) {
+      results.push({
+        id: generateId(),
+        sshTunnel: 'remoteDynamicForward',
+        sshTunnelRemoteHost: forward.bindAddress ?? '127.0.0.1',
+        sshTunnelRemotePort: forward.port
+      })
+    }
+  }
+  return results
 }
 
-/**
- * Convert SSH config host to electerm bookmark
- */
 export function sshConfigHostToBookmark (
   host: SshConfigHost,
   options: SshConfigHostToBookmarkOptions = {}
 ): ElectermBookmarkSsh {
-  const { defaultUsername, defaultPort = 22, defaults, hosts } = options
-
-  let resolvedHost = host
-
-  if (hosts != null) {
-    const wildcardPatterns = hosts
-      .filter(h => isWildcardPattern(h.host) && h.host !== '*')
-      .filter(pattern => matchHostPattern(pattern.host, host.host))
-      .sort((a, b) => a.host.length - b.host.length)
-
-    for (const pattern of wildcardPatterns) {
-      resolvedHost = applyDefaults(resolvedHost, pattern)
-    }
+  const config = getResolvedConfig([host, ...(options.hosts ?? [])], host.host, options.defaults) ?? host
+  const bookmark = endpoint(config, options)
+  bookmark.title = config.host
+  if (config.forwardAgent != null) {
+    bookmark.agentForward = enabled(config.forwardAgent) && bookmark.useSshAgent !== false
+    if (bookmark.agentForward) bookmark.useSshAgent = true
   }
+  if (config.serverAliveInterval != null) bookmark.keepaliveInterval = config.serverAliveInterval * 1000
+  if (config.serverAliveCountMax != null) bookmark.keepaliveCountMax = config.serverAliveCountMax
+  if (config.connectTimeout != null) bookmark.readyTimeout = config.connectTimeout * 1000
+  if (config.compress != null) bookmark.compress = enabled(config.compress) ? ['zlib@openssh.com', 'none'] : ['none']
 
-  if (defaults != null) {
-    resolvedHost = applyDefaults(resolvedHost, defaults)
-  }
-
-  const bookmark: ElectermBookmarkSsh = {
-    type: 'ssh',
-    host: resolvedHost.hostName ?? resolvedHost.host,
-    port: resolvedHost.port ?? defaultPort,
-    username: resolvedHost.user ?? defaultUsername ?? '',
-    authType: 'privateKey',
-    title: resolvedHost.host
-  }
-
-  // Add hostname as description if different from host
-  // eslint-disable-next-line @typescript-eslint/strict-boolean-expressions
-  if (resolvedHost.hostName && resolvedHost.hostName !== resolvedHost.host) {
-    bookmark.description = `SSH to ${resolvedHost.hostName}`
-  }
-
-  // Handle identity files
-  // eslint-disable-next-line @typescript-eslint/strict-boolean-expressions
-  if ((resolvedHost.identityFileList != null) && resolvedHost.identityFileList.length > 0) {
-    const keyResult = readPrivateKey(resolvedHost.identityFileList[0])
-    if (keyResult.content !== undefined) {
-      bookmark.privateKey = keyResult.content
-    } else if (keyResult.path !== undefined) {
-      bookmark.privateKeyPath = keyResult.path
-    }
-  }
-
-  // Handle certificate file
-  // eslint-disable-next-line @typescript-eslint/strict-boolean-expressions
-  if (resolvedHost.certificateFile) {
-    const certResult = readPrivateKey(resolvedHost.certificateFile)
-    if (certResult.content !== undefined) {
-      bookmark.certificate = certResult.content
-    }
-  }
-
-  // Handle proxy jump (SSH hopping)
-  // eslint-disable-next-line @typescript-eslint/strict-boolean-expressions
-  const proxyJumpHosts = resolvedHost.proxyJumpList ?? (resolvedHost.proxyJump ? [resolvedHost.proxyJump] : [])
-  if (proxyJumpHosts.length > 0) {
-    const hops = proxyJumpHosts.map((jumpHostName) => {
-      // Try to find jump host config to get actual hostname/port/user
-      const jumpHostConfig = hosts != null ? findHostByName(hosts, jumpHostName) : undefined
-
-      // Apply defaults to jump host as well
-      const resolvedJumpHost = applyDefaults(jumpHostConfig ?? { host: jumpHostName }, defaults)
-
-      // Use jump host's user, or fall back to parent host's user, then defaultUsername
-      const jumpUsername = resolvedJumpHost.user ?? resolvedHost.user ?? defaultUsername ?? ''
-
-      return {
-        id: generateId(),
-        host: resolvedJumpHost.hostName ?? jumpHostName,
-        port: resolvedJumpHost.port ?? 22,
-        username: jumpUsername,
-        authType: 'privateKey' as const,
-        privateKey: bookmark.privateKey,
-        passphrase: bookmark.passphrase
-      }
-    })
+  const hops = jumpHosts(config, options)
+  if (hops.length > 0) {
     bookmark.connectionHoppings = hops
     bookmark.hasHopping = true
   }
+  const forwards = tunnels(config)
+  if (forwards.length > 0) bookmark.sshTunnels = forwards
 
-  // Handle proxy command
-  // eslint-disable-next-line @typescript-eslint/strict-boolean-expressions
-  if (resolvedHost.proxyCommand) {
-    // Proxy command is not directly supported in bookmark format
-    // Could add as description
-    bookmark.description = (bookmark.description ?? '') +
-      // eslint-disable-next-line @typescript-eslint/strict-boolean-expressions
-      (bookmark.description ? ' | ' : '') +
-      `Proxy: ${resolvedHost.proxyCommand}`
-  }
-
-  // Handle forward agent
-  if (resolvedHost.forwardAgent === 'yes' || resolvedHost.forwardAgent === 'true') {
-    bookmark.useSshAgent = true
-  }
-
-  // Handle identity agent (SSH_AUTH_SOCK)
-  if (resolvedHost.identityAgent != null && resolvedHost.identityAgent !== '') {
-    bookmark.sshAgent = resolvedHost.identityAgent
-    bookmark.useSshAgent = true
-  }
-
-  // Handle identities only (only use specified identities, no agent)
-  if (resolvedHost.identitiesOnly === 'yes' || resolvedHost.identitiesOnly === 'true') {
-    bookmark.useSshAgent = false
-  }
-
-  // Handle server alive options
-  // SSH config uses seconds, electerm uses milliseconds
-  if (resolvedHost.serverAliveInterval !== undefined) {
-    bookmark.keepaliveInterval = resolvedHost.serverAliveInterval * 1000
-  }
-  if (resolvedHost.serverAliveCountMax !== undefined) {
-    bookmark.keepaliveCountMax = resolvedHost.serverAliveCountMax
-  }
-
-  // Handle connection timeout
-  if (resolvedHost.connectTimeout !== undefined) {
-    // Could be added as custom field if needed
-  }
-
-  // Handle control master options (not directly supported in bookmark)
-  // eslint-disable-next-line @typescript-eslint/strict-boolean-expressions
-  if (resolvedHost.controlMaster) {
-    bookmark.description = (bookmark.description ?? '') +
-      // eslint-disable-next-line @typescript-eslint/strict-boolean-expressions
-      (bookmark.description ? ' | ' : '') +
-      `ControlMaster: ${resolvedHost.controlMaster}`
-  }
-
-  // Store extra options in description or as custom data
-  // eslint-disable-next-line @typescript-eslint/strict-boolean-expressions
-  if ((resolvedHost.extraOptions != null) && Object.keys(resolvedHost.extraOptions).length > 0) {
-    const extraStr = Object.entries(resolvedHost.extraOptions)
-      // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
-      .map(([key, value]) => `${key}=${value}`)
-      .join(', ')
-    bookmark.description = (bookmark.description ?? '') +
-      // eslint-disable-next-line @typescript-eslint/strict-boolean-expressions
-      (bookmark.description ? ' | ' : '') +
-      `Extra: ${extraStr}`
-  }
-
-  // Handle port forwarding
-  // LocalForward: forwardLocalToRemote (local -> remote)
-  if (resolvedHost.localForward != null && resolvedHost.localForward.length > 0) {
-    bookmark.sshTunnels = bookmark.sshTunnels ?? []
-    for (const forward of resolvedHost.localForward) {
-      bookmark.sshTunnels.push({
-        id: generateId(),
-        sshTunnel: 'forwardLocalToRemote',
-        sshTunnelLocalHost: forward.bindAddress ?? '127.0.0.1',
-        sshTunnelLocalPort: forward.port,
-        sshTunnelRemoteHost: forward.host,
-        sshTunnelRemotePort: forward.hostPort
-      })
-    }
-  }
-
-  // RemoteForward: forwardRemoteToLocal (remote -> local)
-  if (resolvedHost.remoteForward != null && resolvedHost.remoteForward.length > 0) {
-    bookmark.sshTunnels = bookmark.sshTunnels ?? []
-    for (const forward of resolvedHost.remoteForward) {
-      bookmark.sshTunnels.push({
-        id: generateId(),
-        sshTunnel: 'forwardRemoteToLocal',
-        sshTunnelRemoteHost: forward.bindAddress ?? '127.0.0.1',
-        sshTunnelRemotePort: forward.port,
-        sshTunnelLocalHost: forward.host,
-        sshTunnelLocalPort: forward.hostPort
-      })
-    }
-  }
-
-  // DynamicForward: dynamicForward (SOCKS proxy)
-  if (resolvedHost.dynamicForward != null && resolvedHost.dynamicForward.length > 0) {
-    bookmark.sshTunnels = bookmark.sshTunnels ?? []
-    for (const forward of resolvedHost.dynamicForward) {
-      bookmark.sshTunnels.push({
-        id: generateId(),
-        sshTunnel: 'dynamicForward',
-        sshTunnelLocalHost: forward.bindAddress ?? '127.0.0.1',
-        sshTunnelLocalPort: forward.port
-      })
-    }
-  }
-
+  const details: string[] = []
+  if (bookmark.host !== config.host) details.push('SSH to ' + bookmark.host)
+  if (config.proxyCommand != null && !/^none$/i.test(config.proxyCommand)) details.push('Proxy: ' + config.proxyCommand)
+  if (config.controlMaster != null) details.push('ControlMaster: ' + config.controlMaster)
+  const extras = Object.entries(config.extraOptions ?? {}).map(([k, v]) => k + '=' + String(v))
+  if (extras.length > 0) details.push('Extra: ' + extras.join(', '))
+  if (details.length > 0) bookmark.description = details.join(' | ')
   return bookmark
 }
 
-/**
- * Options for converting all SSH config hosts to bookmarks
- */
 export interface SshConfigToBookmarksOptions extends SshConfigHostToBookmarkOptions {
-  /**
-   * If true, exclude wildcard defaults (Host *) from output
-   * Default: true
-   */
+  /** If false, include wildcard entries with a concrete HostName. */
   excludeDefaults?: boolean
 }
 
-/**
- * Convert all SSH config hosts to electerm bookmarks
- */
 export function sshConfigToBookmarks (
   hosts: SshConfigHost[],
   options: SshConfigToBookmarksOptions = {}
 ): ElectermBookmarkSsh[] {
-  const { defaults, excludeDefaults = true, hosts: allHosts, ...restOptions } = options
-
-  const hostsToFilter = allHosts ?? hosts
-
-  const hostsToConvert = excludeDefaults
-    ? hostsToFilter.filter(h => !isWildcardPattern(h.host))
-    : hostsToFilter
-
-  return hostsToConvert
-    .filter(h => {
-      // Must have a real connectable host (hostName or a non-empty alias)
-      const effectiveHost = h.hostName ?? h.host
-      return effectiveHost !== '' && !isWildcardPattern(effectiveHost)
-    })
-    .map(host => sshConfigHostToBookmark(host, {
-      ...restOptions,
-      defaults,
-      hosts: hostsToFilter
-    }))
+  const context = { ...options, hosts: options.hosts ?? hosts }
+  return hosts
+    .filter(h => !h.host.startsWith('!') && (options.excludeDefaults === false || !isWildcardPattern(h.host)))
+    .filter(h => (h.hostName ?? h.host) !== '' && !isWildcardPattern(h.hostName ?? h.host))
+    .map(host => sshConfigHostToBookmark(host, context))
 }
