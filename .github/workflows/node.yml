@@ -36,9 +36,13 @@ jobs:
         with:
           node-version: '16.0.0'
       - name: Test the same installation on the minimum Node.js version
-        run: node "$RUNNER_TEMP/consumer/test-runtime.mjs"
+        run: |
+          test "$(node -v)" = v16.0.0
+          node "$RUNNER_TEMP/consumer/test-runtime.mjs"
       - uses: actions/setup-node@v6
         with:
-          node-version: '16.x'
-      - name: Test the same installation on the latest Node.js 16 release
-        run: node "$RUNNER_TEMP/consumer/test-runtime.mjs"
+          node-version: '16.20.2'
+      - name: Test the same installation on Node.js 16.20.2
+        run: |
+          test "$(node -v)" = v16.20.2
+          node "$RUNNER_TEMP/consumer/test-runtime.mjs"

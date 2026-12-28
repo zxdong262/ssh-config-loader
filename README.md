@@ -20,7 +20,7 @@ A JavaScript/TypeScript library to parse SSH config (`~/.ssh/config`) and conver
 
 ## Installation
 
-The published package supports Node.js 16.0.0 and later. CI tests both CommonJS and ESM on Node.js 16.0.0, the latest 16.x release and Node.js 24.
+The published package supports Node.js 16.0.0 and later. CI tests both CommonJS and ESM on Node.js 16.0.0, 16.20.2 and 24.
 
 ```bash
 npm install ssh-config-loader

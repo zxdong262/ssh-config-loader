@@ -20,7 +20,7 @@
 
 ## 安装
 
-发布的包支持 Node.js 16.0.0 及以上版本。CI 在 Node.js 16.0.0、16.x 最新版本和 Node.js 24 上测试 CommonJS 和 ESM 两种加载方式。
+发布的包支持 Node.js 16.0.0 及以上版本。CI 在 Node.js 16.0.0、16.20.2 和 24 上测试 CommonJS 和 ESM 两种加载方式。
 
 ```bash
 npm install ssh-config-loader
