@@ -159,7 +159,8 @@ export function setOption (host: SshConfigHost, key: string, args: string[], ori
       host.proxyCommand = original.trim()
       break
     case 'proxyjump':
-      host.proxyJumpList = value.split(',').map(s => s.trim())
+      // ProxyJump accepts a comment immediately after a host or port.
+      host.proxyJumpList = value.split('#', 1)[0].split(',').map(s => s.trim())
       host.proxyJump = host.proxyJumpList[0]
       break
     case 'localforward':

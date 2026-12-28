@@ -643,6 +643,21 @@ describe('bookmark conversion', () => {
     expect(b.connectionHoppings).toBeUndefined()
   })
 
+  it('strips adjacent comments from ProxyJump without changing other fields', () => {
+    const [a, b, c] = convert([
+      'Host a', ' User ops#team', ' ProxyJump relay#team',
+      'Host b', ' ProxyJump relay:2222#team',
+      'Host c', ' ProxyJump edge,ssh://admin@relay:2200#note,ignored',
+      'Host relay', ' HostName bastion.example'
+    ].join('\n'))
+    expect(a.username).toBe('ops#team')
+    expect(a.connectionHoppings).toMatchObject([{ host: 'bastion.example' }])
+    expect(b.connectionHoppings).toMatchObject([{ host: 'bastion.example', port: 2222 }])
+    expect(c.connectionHoppings).toMatchObject([
+      { host: 'edge' }, { host: 'bastion.example', port: 2200, username: 'admin' }
+    ])
+  })
+
   it.each(['*-eu', '*'])('retains a command after a disabled jump in serialized Host %s', rule => {
     const configPath = write('routes', [
       'Host target', ' ProxyJump relay-eu', 'Host relay-*', ' ProxyJump none',
