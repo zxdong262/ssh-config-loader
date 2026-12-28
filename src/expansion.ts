@@ -16,7 +16,7 @@ export function effectiveUser (username?: string): string {
 export function parseJump (value: string): { alias: string, user?: string, port?: number } {
   const uri = /^ssh:\/\//i.test(value)
   const authority = uri ? value.slice(6).replace(/\/$/, '') : value
-  const match = /^(?:([^\s/]+)@)?(?:\[([^\]\s]+)\]|([^@:\s/[\]]+))(?::(\d+))?$/.exec(authority)
+  const match = /^(?:([^\s/]+)@)?(?:\[([^\]\s]+)\]|([^@:\s/[\]]+))(?::([^@:\s/[\]]+))?$/.exec(authority)
   const port = match?.[4] == null ? undefined : portNumber(match[4])
   if (match == null || (match[4] != null && port == null)) throw new Error('Invalid ProxyJump target')
   let user = match[1]

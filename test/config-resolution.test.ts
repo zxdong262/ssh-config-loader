@@ -258,6 +258,21 @@ describe('reading configuration files', () => {
     expect(b.readyTimeout).toBeUndefined()
   })
 
+  it('resolves TCP service names in ports, jump hosts and forwarding endpoints', () => {
+    const [other, b] = convert([
+      'Host other', 'Host dest', ' Port https', ' ProxyJump relay:https,ssh://ops@[::1]:ssh',
+      ' LocalForward http localhost:https', ' RemoteForward [::1]:https', ' DynamicForward localhost:ssh'
+    ].join('\n'))
+    expect(other.port).toBe(22)
+    expect(b.port).toBe(443)
+    expect(b.connectionHoppings).toMatchObject([{ host: 'relay', port: 443 }, { host: '::1', port: 22 }])
+    expect(b.sshTunnels).toMatchObject([
+      { sshTunnel: 'forwardLocalToRemote', sshTunnelLocalPort: 80, sshTunnelRemotePort: 443 },
+      { sshTunnel: 'dynamicForward', sshTunnelLocalPort: 22 },
+      { sshTunnel: 'remoteDynamicForward', sshTunnelRemotePort: 443 }
+    ])
+  })
+
   it('resolves aliases without converting pattern entries into literal destinations', () => {
     const hosts = [{ host: 'a.*', user: 'team' }, { host: 'a.?', port: 2222 }, { host: 'a.b', hostName: 'server' }]
     const defaults = { host: '*', user: 'fallback', serverAliveInterval: 15 }
@@ -532,6 +547,12 @@ describe('bookmark conversion', () => {
     expect(a.description).toBe('Proxy: none # note')
     expect(b.description).toBe('Proxy: "none"')
     expect(c.description).toBeUndefined()
+  })
+
+  it('keeps a raw ProxyCommand starting with # ahead of a fallback jump', () => {
+    const [b] = convert('Host dest\n ProxyCommand #disabled\n ProxyJump fallback')
+    expect(b.description).toBe('Proxy: #disabled')
+    expect(b.connectionHoppings).toBeUndefined()
   })
 
   it('keeps public key paths and agent settings separate from forwarding', () => {

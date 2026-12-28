@@ -1,3 +1,5 @@
+import * as fs from 'node:fs'
+import * as path from 'node:path'
 import type { SshConfigHost } from './types.js'
 
 // Split quoted arguments without treating Windows paths as escape sequences.
@@ -36,7 +38,34 @@ function integer (value: string): number | undefined {
   return undefined
 }
 
+// Read the system service table lazily, only for named TCP ports.
+let services: Map<string, number> | undefined
+function tcpServices (): Map<string, number> {
+  if (services != null) return services
+  const file = process.platform === 'win32'
+    ? path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'drivers', 'etc', 'services')
+    : '/etc/services'
+  services = new Map()
+  try {
+    for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+      const [name, spec, ...aliases] = line.split('#', 1)[0].trim().split(/\s+/)
+      const match = /^(\d+)\/tcp$/i.exec(spec ?? '')
+      if (match == null) continue
+      const port = Number(match[1])
+      if (port < 1 || port > 65535) continue
+      for (const key of [name, ...aliases]) {
+        if (!services.has(key)) services.set(key, port)
+      }
+    }
+  } catch {
+    // Minimal installations may lack a service table.
+    services = new Map([['ssh', 22], ['http', 80], ['https', 443]])
+  }
+  return services
+}
+
 export function portNumber (value: string): number | undefined {
+  if (!/^\d+$/.test(value)) return tcpServices().get(value)
   const n = integer(value)
   if (n != null && n > 0 && n <= 65535) return n
   return undefined
@@ -55,7 +84,7 @@ function seconds (value: string): number | undefined {
 }
 
 function endpoint (spec: string): { address?: string, port: number } | undefined {
-  const match = /^(?:(?:\[([^\]]+)\]|([^\s:[\]]*)):)?(\d+)$/.exec(spec)
+  const match = /^(?:(?:\[([^\]]+)\]|([^\s:[\]]*)):)?([^\s:/[\]]+)$/.exec(spec)
   if (match == null) return
   const port = portNumber(match[3])
   if (port != null) return { address: match[1] ?? match[2], port }

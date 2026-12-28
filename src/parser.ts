@@ -138,7 +138,7 @@ export function readConfig (options: LoadSshConfigOptions & ToBookmarkOptions): 
           if (expanded == null || expanded === '') continue
           for (const nested of includeFiles(expanded)) current.entries.push(read(nested, [...parents, real]))
         }
-      } else if (args.length > 0) {
+      } else if (args.length > 0 || (key === 'proxycommand' && parts[2].trim() !== '')) {
         let entry = current.entries.at(-1)
         // ProxyJump none in an earlier section can suppress a jump while
         // leaving a subsequent command eligible. Resolve these in order.
