@@ -90,7 +90,7 @@ function matchCriteria (args: string[], alias: string, host: SshConfigHost, defa
   return args.length > 0
 }
 
-interface Section {
+export interface Section {
   patterns?: string[]
   criteria?: string[]
   // A file inclusion is evaluated at its position within this section.
@@ -113,11 +113,14 @@ function template (pattern: string, entries: SshConfigHost[]): SshConfigHost {
   return result
 }
 
-/** Retain the file sections for jump aliases without a literal Host entry. */
-export function readConfig (options: LoadSshConfigOptions & ToBookmarkOptions): {
-  config: SshConfig
-  resolve: (alias: string, user?: string, port?: number, previousJump?: string) => SshConfigHost
-} {
+interface Documents {
+  documents: Section[][]
+  configPath?: string
+  include: (pattern: string, result: SshConfigHost) => Section[][]
+}
+
+/** Both file APIs parse and cache the same ordered sections and directives. */
+export function readDocuments (options: LoadSshConfigOptions & ToBookmarkOptions): Documents {
   const files = new Map<string, Section[]>()
   const paths = new Set<string>()
   const local = address({ host: '' }, options)
@@ -177,6 +180,20 @@ export function readConfig (options: LoadSshConfigOptions & ToBookmarkOptions): 
     documents.push(read(file, []))
   }
 
+  function include (pattern: string, result: SshConfigHost): Section[][] {
+    const expanded = address(result, options, 'include').expandPath(pattern)
+    if (expanded == null || expanded === '') return []
+    return includeFiles(expanded).map(file => read(file, []))
+  }
+  return { documents, configPath, include }
+}
+
+/** Retain the file sections for jump aliases without a literal Host entry. */
+export function readConfig (options: LoadSshConfigOptions & ToBookmarkOptions): {
+  config: SshConfig
+  resolve: (alias: string, user?: string, port?: number, previousJump?: string) => SshConfigHost
+} {
+  const { documents, configPath, include } = readDocuments(options)
   function resolve (name: string, user?: string, port?: number, previousJump?: string): { declared: boolean, result: SshConfigHost } {
     let declared = false
     let result: SshConfigHost = { host: name }
@@ -193,9 +210,7 @@ export function readConfig (options: LoadSshConfigOptions & ToBookmarkOptions): 
         if (patterns?.includes(name) === true) declared = true
         for (const entry of entries) {
           if (typeof entry === 'string') {
-            const expanded = address(result, options, 'include').expandPath(entry)
-            if (expanded == null || expanded === '') continue
-            for (const file of includeFiles(expanded)) visit(read(file, []))
+            for (const nested of include(entry, result)) visit(nested)
           } else if (Array.isArray(entry)) visit(entry)
           else result = combine(name, [result, entry])
         }

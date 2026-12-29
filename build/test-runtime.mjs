@@ -32,6 +32,9 @@ try {
   for (const api of [esm, cjs]) {
     assert.deepEqual(api.loadAndConvert({ includeDefaultPaths: false }), [])
     const [edge, target] = api.loadAndConvert({ configPath, includeDefaultPaths: false, readIdentityFiles: false })
+    const [, imported] = await api.loadAndConvertAsync({ configPath, includeDefaultPaths: false, readIdentityFiles: false })
+    assert.equal(imported.privateKeyPath, target.privateKeyPath)
+    assert.equal(imported.connectionHoppings[0].host, edge.host)
     assert.equal(edge.host, 'gateway.test')
     assert.equal(target.host, 'target.example.org')
     assert.equal(target.privateKeyPath, '/keys/edge-deploy')

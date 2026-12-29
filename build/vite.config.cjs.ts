@@ -13,7 +13,7 @@ export default defineConfig({
     outDir: 'dist/cjs',
     emptyOutDir: true,
     rollupOptions: {
-      external: ['node:fs', 'node:path', 'node:os', 'node:process', 'node:crypto', 'minimatch'],
+      external: ['node:fs', 'node:path', 'node:os', 'node:process', 'node:crypto', 'node:child_process', 'node:net', 'node:util', 'minimatch'],
       output: {
         exports: 'named'
       }

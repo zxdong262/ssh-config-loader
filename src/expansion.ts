@@ -13,20 +13,34 @@ export function effectiveUser (username?: string): string {
   return username == null || username === '' ? localUser() : username
 }
 
-export function parseJump (value: string): { alias: string, user?: string, port?: number } {
+export class UnresolvedHost extends Error {}
+
+// Path tokens use the literal jump hostname. User and port may still
+// contain unexpanded tokens here, and are validated when routing.
+function jumpParts (value: string): { uri: boolean, alias: string, user?: string, service?: string } {
   const uri = /^ssh:\/\//i.test(value)
   const authority = uri ? value.slice(6).replace(/\/$/, '') : value
   const match = /^(?:([^\s/]+)@)?(?:\[([^\]\s]+)\]|([^@:\s/[\]]+))(?::([^@:\s/[\]]+))?$/.exec(authority)
-  const port = match?.[4] == null ? undefined : portNumber(match[4])
-  if (match == null || (match[4] != null && port == null)) throw new Error('Invalid ProxyJump target')
-  let user = match[1]
+  if (match == null) throw new UnresolvedHost('Invalid ProxyJump target')
+  return { uri, alias: match[2] ?? match[3], user: match[1], service: match[4] }
+}
+
+export function parseJump (value: string): { alias: string, user?: string, port?: number } {
+  const { uri, alias, user: raw, service } = jumpParts(value)
+  const port = service == null ? undefined : portNumber(service)
+  if (service != null && port == null) throw new UnresolvedHost('Invalid ProxyJump target')
+  let user = raw
   if (uri && user != null) {
-    if (user.includes('@')) throw new Error('Invalid ProxyJump target')
+    if (user.includes('@')) throw new UnresolvedHost('Invalid ProxyJump target')
     // SSH URI parameters follow the username. Split before decoding so
     // escaped plus signs and semicolons remain part of the login name.
-    user = decodeURIComponent(user.split(';', 1)[0].replace(/\+/g, ' '))
+    try {
+      user = decodeURIComponent(user.split(';', 1)[0].replace(/\+/g, ' '))
+    } catch {
+      throw new UnresolvedHost('Invalid ProxyJump username')
+    }
   }
-  return { alias: match[2] ?? match[3], user, port }
+  return { alias, user, port }
 }
 
 export function effectiveHostName (config: SshConfigHost): string {
@@ -57,7 +71,7 @@ export function address (config: SshConfigHost, options: ToBookmarkOptions, phas
     p: String(port),
     r: remoteUser,
     d: os.homedir(),
-    get j () { return jump == null || /^none$/i.test(jump) ? '' : parseJump(jump).alias },
+    get j () { return jump == null || /^none$/i.test(jump) ? '' : jumpParts(jump).alias },
     k: phase === 'include' ? String(keyAlias ?? host) : (keyAlias == null ? config.host : String(keyAlias).toLowerCase()),
     get u () { return localUser() },
     get l () { return os.hostname() },

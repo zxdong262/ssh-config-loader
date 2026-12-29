@@ -123,6 +123,9 @@ export interface ElectermBookmarkSsh extends SshCredentials {
     password?: string
     authType?: string
     compress?: string[]
+    readyTimeout?: number
+    keepaliveInterval?: number
+    keepaliveCountMax?: number
     profile?: string
   }>
   hasHopping?: boolean
@@ -159,6 +162,8 @@ interface SshCredentials {
   passphrase?: string
   certificate?: string
   certificatePath?: string
+  /** Ordered, expanded certificate paths when readIdentityFiles is false. */
+  certificateFiles?: string[]
   useSshAgent?: boolean
   sshAgent?: string
   identitiesOnly?: boolean

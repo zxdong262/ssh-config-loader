@@ -1,6 +1,6 @@
 {
   "name": "ssh-config-loader",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Parse OpenSSH configuration files and convert hosts to Electerm SSH bookmarks",
   "author": "ZHAO Xudong <zxdong@gmail.com> (https://github.com/zxdong262)",
   "license": "MIT",

@@ -74,6 +74,24 @@ if (entry) {
 
 **返回：** `ElectermBookmarkSsh[]`
 
+### `loadAndConvertAsync(options?)`（2.1）
+
+需要进行最终匹配和逐跳解析时，可以使用异步导入接口预览书签。
+
+```typescript
+import { loadAndConvertAsync } from 'ssh-config-loader'
+
+const bookmarks = await loadAndConvertAsync({
+  readIdentityFiles: false,
+  useOpenSSH: true,
+  onSkip: (alias, reason) => console.warn(alias, reason)
+})
+```
+
+支持与 `loadAndConvert` 相同的文件和转换选项。使用 `readIdentityFiles: false` 时，除了首个 `certificatePath`，还会在 `certificateFiles` 中按声明顺序保留所有展开的证书路径。异步导入会将解析后的主机名转为小写，保留首个代理指令（包括 `ProxyJump none`），并支持 `Match final`、`canonical`、`tagged`、`command`（空命令）和 `sessiontype`（包括仅转发的跳板机）。
+
+默认不调用本机 OpenSSH。设置 `useOpenSSH: true` 后，可通过异步 `ssh -G` 查询主机名规范化（可能使用 DNS）、`Match localnetwork` 和 `Match version`。查询使用仅含相关设置的隔离配置文件。导入器不会执行 `Match exec` 或 `ProxyCommand`。需要外部命令、跳板路径无效或递归、认证和路由或转发限制依赖无法判断的条件时，会跳过相关别名。可选的 `onSkip` 回调会收到别名和原因。配置文件本身仍以同步方式读取。
+
 ### `loadSshConfig(options?)`
 
 加载并解析 SSH 配置文件。
@@ -113,7 +131,7 @@ if (entry) {
 
 Electerm 只能转发用于认证的代理。如果 `ForwardAgent` 指定了套接字，其路径或动态环境变量必须与认证代理相同才会启用转发。暂不支持转发其他套接字。
 
-请使用可信配置。默认转换可能将单个可读私钥和证书内容嵌入书签，请避免打印转换结果。设置 `readIdentityFiles: false` 可保留路径而不读取密钥和证书文件。多个身份文件按顺序保存路径。仅保留路径时，书签可以保存一个证书路径。`loadSshConfig` 仅读取配置文件。
+请使用可信配置。默认转换可能将单个可读私钥和证书内容嵌入书签，请避免打印转换结果。设置 `readIdentityFiles: false` 可保留路径而不读取密钥和证书文件。多个身份文件按顺序保存路径。仅保留路径时，`certificateFiles` 按顺序保存所有证书路径，`certificatePath` 保存首个路径。`loadSshConfig` 仅读取配置文件。
 
 ## NPM 脚本
 
