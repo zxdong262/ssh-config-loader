@@ -1,6 +1,6 @@
 import * as fs from 'node:fs'
 import * as os from 'node:os'
-import { address, effectiveHostName, effectiveUser, parseJump } from './expansion.js'
+import { address, effectiveHostName, effectiveUser, parseJump, UnresolvedHost } from './expansion.js'
 import { getResolvedConfig, isWildcardPattern } from './resolver.js'
 import type { SshConfigHost, ElectermBookmarkSsh, ToBookmarkOptions } from './types.js'
 
@@ -71,7 +71,10 @@ function endpoint (config: SshConfigHost, options: ToBookmarkOptions): ElectermB
 
   const certificates = paths(config.certificateFileList)
   if (options.readIdentityFiles === false) {
-    if (certificates.length > 0) result.certificatePath = certificates[0]
+    if (certificates.length > 0) {
+      result.certificatePath = certificates[0]
+      result.certificateFiles = certificates
+    }
   } else {
     const contents = certificates.map(fileContents).filter(s => s != null && s !== '')
     if (contents.length > 0) result.certificate = contents.join('\n')
@@ -87,12 +90,20 @@ function endpoint (config: SshConfigHost, options: ToBookmarkOptions): ElectermB
   return result
 }
 
-function jumpHosts (
+interface JumpRequest {
+  alias: string
+  user?: string
+  port?: number
+  previousJump?: string
+}
+
+// Suspend at each lookup so both sync and async imports can use the same
+// chain, override and cycle rules. Convert only after the route is complete.
+export function * jumpRoute (
   target: SshConfigHost,
-  options: SshConfigHostToBookmarkOptions,
-  details: string[]
-): NonNullable<ElectermBookmarkSsh['connectionHoppings']> {
-  const route: NonNullable<ElectermBookmarkSsh['connectionHoppings']> = []
+  options: SshConfigHostToBookmarkOptions
+): Generator<JumpRequest, SshConfigHost[], SshConfigHost> {
+  const route: SshConfigHost[] = []
   // Only the legacy single-host API has no lookup context for jump users.
   const fallbackUser = options.defaultUsername ?? (options.resolve == null && options.hosts == null ? target.user : undefined)
   function endpointId (config: SshConfigHost): string {
@@ -106,14 +117,14 @@ function jumpHosts (
     if (jumps.length === 0 || (jumps.length === 1 && /^none$/i.test(jumps[0]))) return route
     const { expand } = address(current, options)
     const expanded = jumps.map(value => expand(value.trim()))
-    const group = expanded.map((value, index) => {
+    const group = []
+    for (const [index, value] of expanded.entries()) {
       const request = parseJump(value)
-      const { alias, user, port } = request
+      const { user, port } = request
       // In a chain, SSH passes the preceding route via -J. Its last
       // jump supplies %j and %C for both includes and endpoint paths.
       const previousJump = index === 0 ? undefined : expanded[index - 1]
-      const resolved = options.resolve?.(alias, user, port, previousJump) ??
-        getResolvedConfig(options.hosts ?? [], alias, options.defaults) ?? { host: alias }
+      const resolved = yield { ...request, previousJump }
       const config = {
         ...resolved,
         ...(previousJump == null ? {} : { proxyJump: previousJump, proxyJumpList: [previousJump] }),
@@ -121,29 +132,36 @@ function jumpHosts (
         port: port ?? resolved.port
       }
       const id = endpointId(config)
-      if (visited.has(id)) throw new Error('Recursive ProxyJump for ' + target.host)
+      if (visited.has(id)) throw new UnresolvedHost('Recursive ProxyJump for ' + target.host)
       visited.add(id)
-      const hop = endpoint(config, options)
-      const { type, ...fields } = hop
-      return { request, config, fields: { useSshAgent: true, sshAgent: '', ...fields, id: generateId() } }
-    })
+      group.push({ request, config })
+    }
     // OpenSSH checks the requested -J endpoint before the jump's own
     // configuration applies. Resolved alias cycles are checked above.
     for (const [index, { request }] of group.entries()) {
       const next = address(group[index + 1]?.config ?? current, options)
       const sameUser = request.user == null || request.user === effectiveUser(next.username)
       if (request.alias === next.host.toLowerCase() && (request.port ?? 22) === next.port && sameUser) {
-        throw new Error('Recursive ProxyJump for ' + target.host)
+        throw new UnresolvedHost('Recursive ProxyJump for ' + target.host)
       }
     }
     // In a comma-separated chain only the first hop may supply a preceding jump.
     current = group[0].config
-    if (visited.size > 33) throw new Error('ProxyJump chain too long for ' + target.host)
-    if (current.proxyCommand != null && !/^none$/i.test(current.proxyCommand)) {
-      details.push('Proxy (' + current.host + '): ' + current.proxyCommand)
-    }
-    route.unshift(...group.map(entry => entry.fields))
+    if (visited.size > 33) throw new UnresolvedHost('ProxyJump chain too long for ' + target.host)
+    route.unshift(...group.map(entry => entry.config))
   }
+}
+
+function jumpHosts (target: SshConfigHost, options: SshConfigHostToBookmarkOptions): SshConfigHost[] {
+  const route = jumpRoute(target, options)
+  let step = route.next()
+  while (step.done !== true) {
+    const { alias, user, port, previousJump } = step.value
+    const resolved = options.resolve?.(alias, user, port, previousJump) ??
+      getResolvedConfig(options.hosts ?? [], alias, options.defaults) ?? { host: alias }
+    step = route.next(resolved)
+  }
+  return step.value
 }
 
 function tunnels (config: SshConfigHost): NonNullable<ElectermBookmarkSsh['sshTunnels']> {
@@ -202,7 +220,11 @@ export function sshConfigHostToBookmark (
   return toBookmark(resolveEntry(host, options), options)
 }
 
-function toBookmark (config: SshConfigHost, options: SshConfigHostToBookmarkOptions): ElectermBookmarkSsh {
+export function toBookmark (
+  config: SshConfigHost,
+  options: SshConfigHostToBookmarkOptions,
+  route = jumpHosts(config, options)
+): ElectermBookmarkSsh {
   const bookmark = endpoint(config, options)
   bookmark.title = config.host
   if (config.forwardAgent != null) {
@@ -215,7 +237,13 @@ function toBookmark (config: SshConfigHost, options: SshConfigHostToBookmarkOpti
 
   const details: string[] = []
   if (bookmark.host !== config.host) details.push('SSH to ' + bookmark.host)
-  const hops = jumpHosts(config, options, details)
+  const hops = route.map(jump => {
+    if (jump.proxyCommand != null && !/^none$/i.test(jump.proxyCommand)) {
+      details.push('Proxy (' + jump.host + '): ' + jump.proxyCommand)
+    }
+    const { type, ...fields } = endpoint(jump, options)
+    return { useSshAgent: true, sshAgent: '', ...fields, id: generateId() }
+  })
   if (hops.length > 0) {
     bookmark.connectionHoppings = hops
     bookmark.hasHopping = true

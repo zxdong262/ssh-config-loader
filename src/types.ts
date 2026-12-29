@@ -159,6 +159,8 @@ interface SshCredentials {
   passphrase?: string
   certificate?: string
   certificatePath?: string
+  /** Ordered, expanded certificate paths when readIdentityFiles is false. */
+  certificateFiles?: string[]
   useSshAgent?: boolean
   sshAgent?: string
   identitiesOnly?: boolean

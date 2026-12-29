@@ -56,3 +56,5 @@ export function loadAndConvert (
   // Concrete entries already include every matching section in file order.
   return sshConfigToBookmarks(config.hosts, { ...options, resolve, hosts: [] })
 }
+
+export { loadAndConvertAsync, type AsyncImportOptions } from './async.js'

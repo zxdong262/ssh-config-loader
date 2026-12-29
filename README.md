@@ -74,6 +74,24 @@ Load SSH config and convert to electerm bookmarks.
 
 **Returns:** `ElectermBookmarkSsh[]`
 
+### `loadAndConvertAsync(options?)` (2.1)
+
+Use this file importer for a bookmark preview that needs final passes and per-hop resolution.
+
+```typescript
+import { loadAndConvertAsync } from 'ssh-config-loader'
+
+const bookmarks = await loadAndConvertAsync({
+  readIdentityFiles: false,
+  useOpenSSH: true,
+  onSkip: (alias, reason) => console.warn(alias, reason)
+})
+```
+
+It accepts the same file and conversion options as `loadAndConvert`. With `readIdentityFiles: false`, `certificateFiles` lists the expanded certificate paths in declaration order alongside the first `certificatePath`. The async importer lowercases resolved hostnames and keeps the first route directive, including `ProxyJump none`. It evaluates `Match final`, `canonical`, `tagged`, `command` (empty command) and `sessiontype` (including forwarding-only jump hosts).
+
+Native checks are disabled by default. Set `useOpenSSH: true` to allow asynchronous `ssh -G` probes for hostname canonicalization (which can use DNS), `Match localnetwork` and `Match version`. Probes use isolated configuration files with only the relevant settings. The importer never runs `Match exec` or `ProxyCommand`. It skips aliases that require an external command, a recursive or invalid jump route, or an unresolved condition affecting authentication, routing or forwarding restrictions. The optional `onSkip` callback receives the alias and reason. File parsing itself still uses synchronous I/O.
+
 ### `loadSshConfig(options?)`
 
 Load and parse SSH config file(s).

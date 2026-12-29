@@ -11,7 +11,9 @@ try {
   const files = ['mts', 'cts'].map(ext => {
     const file = join(dir, 'consumer.' + ext)
     writeFileSync(file, `
-      import { loadAndConvert, type ElectermBookmarkSsh } from 'ssh-config-loader'
+      import { loadAndConvert, loadAndConvertAsync, type AsyncImportOptions, type ElectermBookmarkSsh } from 'ssh-config-loader'
+      const options: AsyncImportOptions = { useOpenSSH: false, readIdentityFiles: false }
+      const imported: Promise<ElectermBookmarkSsh[]> = loadAndConvertAsync(options)
       const result: ElectermBookmarkSsh[] = loadAndConvert({ includeDefaultPaths: false })
     `)
     return file
