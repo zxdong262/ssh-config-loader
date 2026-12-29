@@ -41,6 +41,22 @@ describe('async file import', () => {
     })
   })
 
+  it('keeps the original hostname when only the final pass sets HostName', async () => {
+    const [app] = await convert([
+      'Host app', 'Match final originalhost app', '  HostName destination.example', '  User final',
+      'Host destination.example', '  Port 2222'
+    ])
+    expect(app).toMatchObject({ title: 'app', host: 'app', port: 22, username: 'final' })
+  })
+
+  it('uses the normalized hostname in final-pass Include paths', async () => {
+    writeFileSync(join(dir, 'frag-app.example'), 'ProxyCommand helper %h')
+    const rows = await convert([
+      'Host App', '  HostName %h.Example', 'Match final', '  Include "' + join(dir, 'frag-%h') + '"'
+    ])
+    expect(rows).toEqual([])
+  })
+
   it('uses per-hop session types and URI overrides during includes and token expansion', async () => {
     writeFileSync(join(dir, 'relay-2222'), 'IdentityFile /keys/%n-%r-%p-%j')
     const [target] = await convert([

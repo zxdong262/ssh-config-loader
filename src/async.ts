@@ -156,18 +156,17 @@ export async function loadAndConvertAsync (options: AsyncImportOptions = {}): Pr
     for (const doc of documents) await visit(doc, false)
     // Do not perform DNS lookups for aliases we already know we cannot import.
     checkRoute()
-    if (/^(yes|true|always)$/i.test(String(host.extraOptions?.canonicalizehostname))) {
-      host.hostName = (await native.canonicalize(host)).replace(/%/g, '%%')
-      finalPass = true
-    }
-    if (finalPass) {
+    const canonical = /^(yes|true|always)$/i.test(String(host.extraOptions?.canonicalizehostname))
+    const resolved = (canonical ? await native.canonicalize(host) : effectiveHostName(host)).toLowerCase()
+    if (resolved === '' || isWildcardPattern(resolved)) throw new UnresolvedHost('Invalid hostname for ' + name)
+    // OpenSSH fixes the hostname before the final pass, even if the first
+    // pass had no HostName. Escape literal percent signs for path expansion.
+    host.hostName = resolved.replace(/%/g, '%%')
+    if (finalPass || canonical) {
       for (const doc of documents) await visit(doc, true)
       checkRoute()
     }
     if (!jump && !declared) throw new UnresolvedHost('No active Host declaration')
-    const resolved = effectiveHostName(host).toLowerCase()
-    if (resolved === '' || isWildcardPattern(resolved)) throw new UnresolvedHost('Invalid hostname for ' + name)
-    host.hostName = resolved.replace(/%/g, '%%')
     return host
   }
 
