@@ -77,6 +77,47 @@ describe('async file import', () => {
     expect(existsSync(marker)).toBe(false)
   })
 
+  it('discovers aliases from active tokenized includes in declaration order', async () => {
+    writeFileSync(join(dir, 'frag-22'), 'Host from-frag\n Port 2022')
+    const rows = await convert(['Host seed', 'Host *', '  Include "' + join(dir, 'frag-%p') + '"'])
+    expect(rows.map(b => [b.title, b.port])).toEqual([['seed', 22], ['from-frag', 2022]])
+  })
+
+  it('rejects commands before canonicalization and after a final pass', async () => {
+    const onSkip = vi.fn()
+    const rows = await convert([
+      'Host private', '  ProxyCommand helper %h', '  CanonicalizeHostname yes',
+      'Host second', 'Match final originalhost second', '  ProxyCommand helper %h'
+    ], { onSkip })
+    expect(rows).toEqual([])
+    expect(onSkip.mock.calls).toEqual([
+      ['private', 'Requires ProxyCommand for private'], ['second', 'Requires ProxyCommand for second']
+    ])
+  })
+
+  it('does not forward the agent when an unresolved rule may disable it', async () => {
+    const rows = await convert([
+      'Host app other', 'Match exec "true" originalhost app', '  ForwardAgent no',
+      'Host *', '  ForwardAgent yes'
+    ])
+    expect(rows.map(b => b.agentForward)).toEqual([false, true])
+  })
+
+  it('preserves per-hop timers and accepts tokenized jump ports with %j and %C', async () => {
+    const [app] = await convert([
+      'Host app', '  Port 2222', '  ProxyJump first,ssh://%r@relay:%p',
+      '  IdentityFile /keys/%j', '  IdentityAgent /sock/%C', '  CertificateFile /cert/%j',
+      'Host relay', '  ServerAliveInterval 5', '  ServerAliveCountMax 7', '  ConnectTimeout 9'
+    ], { defaultUsername: 'operator' })
+    expect(app).toMatchObject({
+      privateKeyPath: '/keys/relay', certificateFiles: ['/cert/relay'], sshAgent: expect.stringMatching(/^\/sock\/[a-f0-9]{40}$/),
+      connectionHoppings: [
+        { host: 'first' },
+        { host: 'relay', username: 'operator', port: 2222, keepaliveInterval: 5000, keepaliveCountMax: 7, readyTimeout: 9000 }
+      ]
+    })
+  })
+
   it('requires opt-in for native probes and never assumes unknown restrictions are absent', async () => {
     const rows = await convert([
       'Host canonical', '  CanonicalizeHostname yes',

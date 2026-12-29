@@ -123,6 +123,9 @@ export interface ElectermBookmarkSsh extends SshCredentials {
     password?: string
     authType?: string
     compress?: string[]
+    readyTimeout?: number
+    keepaliveInterval?: number
+    keepaliveCountMax?: number
     profile?: string
   }>
   hasHopping?: boolean

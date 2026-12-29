@@ -54,6 +54,10 @@ function forwardAgent (config: SshConfigHost, bookmark: ElectermBookmarkSsh, opt
 function endpoint (config: SshConfigHost, options: ToBookmarkOptions): ElectermBookmarkSsh {
   const { host, port, username, expandPath } = address(config, options)
   const result: ElectermBookmarkSsh = { type: 'ssh', host, port, username, authType: 'privateKey' }
+  if (config.serverAliveInterval != null) result.keepaliveInterval = config.serverAliveInterval * 1000
+  if (config.serverAliveCountMax != null) result.keepaliveCountMax = config.serverAliveCountMax
+  if (config.connectTimeout != null) result.readyTimeout = config.connectTimeout * 1000
+
   if (config.compress != null) result.compress = enabled(config.compress) ? ['zlib@openssh.com', 'none'] : ['none']
   const paths = (names: string[] = []): string[] => names.map(expandPath)
     .filter((f): f is string => f != null && f !== 'none' && f !== '')
@@ -127,7 +131,7 @@ export function * jumpRoute (
       const resolved = yield { ...request, previousJump }
       const config = {
         ...resolved,
-        ...(previousJump == null ? {} : { proxyJump: previousJump, proxyJumpList: [previousJump] }),
+        ...(previousJump == null ? {} : { proxyJump: previousJump, proxyJumpList: [previousJump], proxyCommand: undefined }),
         user: user ?? resolved.user ?? fallbackUser,
         port: port ?? resolved.port
       }
@@ -231,9 +235,6 @@ export function toBookmark (
     bookmark.agentForward = forwardAgent(config, bookmark, options)
     if (bookmark.agentForward) bookmark.useSshAgent = true
   }
-  if (config.serverAliveInterval != null) bookmark.keepaliveInterval = config.serverAliveInterval * 1000
-  if (config.serverAliveCountMax != null) bookmark.keepaliveCountMax = config.serverAliveCountMax
-  if (config.connectTimeout != null) bookmark.readyTimeout = config.connectTimeout * 1000
 
   const details: string[] = []
   if (bookmark.host !== config.host) details.push('SSH to ' + bookmark.host)

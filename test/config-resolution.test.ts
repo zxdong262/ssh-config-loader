@@ -494,6 +494,13 @@ describe('bookmark conversion', () => {
     ])
   })
 
+  it('omits a proxy command overridden by the preceding jump from the description', () => {
+    const b = sshConfigHostToBookmark({ host: 'app', proxyJump: 'first,second' }, {
+      hosts: [{ host: 'second', proxyCommand: 'ignored' }]
+    })
+    expect(b.description).toBeUndefined()
+  })
+
   it('records an unsupported proxy command on the first hop in the bookmark description', () => {
     const [b] = convert('Host target\n ProxyJump gateway\nHost gateway\n ProxyCommand nc %h %p')
     expect(b.description).toContain('Proxy (gateway): nc %h %p')

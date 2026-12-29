@@ -131,7 +131,7 @@ Each jump has its own agent and compression settings. Only the first connection 
 
 Electerm forwards the authentication agent. A socket-valued `ForwardAgent` enables forwarding only when it names the same path or live variable as the authentication socket. Forwarding a different socket is unsupported.
 
-Use trusted configuration files. By default conversion can embed a readable single private key and certificate contents in a bookmark. Avoid logging the result. Pass `readIdentityFiles: false` to keep paths without reading those files. Multiple identities remain ordered paths. In path-only mode the bookmark can store one certificate path. `loadSshConfig` only reads configuration files.
+Use trusted configuration files. By default conversion can embed a readable single private key and certificate contents in a bookmark. Avoid logging the result. Pass `readIdentityFiles: false` to keep paths without reading those files. Multiple identities remain ordered paths. In path-only mode, `certificateFiles` preserves all certificate paths and `certificatePath` holds the first. `loadSshConfig` only reads configuration files.
 
 ## NPM Scripts
 

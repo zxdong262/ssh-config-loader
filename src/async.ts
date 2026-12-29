@@ -89,7 +89,10 @@ export async function loadAndConvertAsync (options: AsyncImportOptions = {}): Pr
   const native = new NativeLookups(options.useOpenSSH === true)
   const aliases = new Set<string>()
   const conditions = new Map<Section, Criterion[]>()
+  const collected = new Set<Section[]>()
   function collect (sections: Section[]): void {
+    if (collected.has(sections)) return
+    collected.add(sections)
     for (const section of sections) {
       for (const alias of section.patterns ?? []) {
         if (alias !== '' && !alias.startsWith('!') && !isWildcardPattern(alias)) aliases.add(alias)
@@ -120,12 +123,23 @@ export async function loadAndConvertAsync (options: AsyncImportOptions = {}): Pr
           conditions.set(section, rules)
           if (rules.some(c => c.key === 'final' && !c.negative)) finalPass = true
           const matched = await match(rules, host, final, jump, native, options.defaultUsername)
-          if (matched == null && affectsEndpoint(host, entries)) throw new UnresolvedHost('Cannot evaluate Match for ' + name)
+          if (matched == null) {
+            if (affectsEndpoint(host, entries)) throw new UnresolvedHost('Cannot evaluate Match for ' + name)
+            // An unresolved rule may disable agent forwarding before a
+            // permissive default. Never enable it on that assumption.
+            if (entries.some(e => typeof e !== 'string' && !Array.isArray(e) && e.forwardAgent != null)) {
+              host.forwardAgent ??= 'no'
+            }
+          }
           if (matched !== true) continue
         }
         for (const entry of entries) {
           if (typeof entry === 'string') {
-            for (const nested of include(entry, host)) await visit(nested, final)
+            for (const nested of include(entry, host)) {
+              // A host-dependent file can introduce more concrete aliases.
+              collect(nested)
+              await visit(nested, final)
+            }
           } else if (Array.isArray(entry)) await visit(entry, final)
           else {
             // Preserve Electerm's first route setting, including ProxyJump none.
@@ -136,16 +150,21 @@ export async function loadAndConvertAsync (options: AsyncImportOptions = {}): Pr
       }
       active.delete(sections)
     }
+    function checkRoute (): void {
+      if (host.proxyCommand != null && !/^none$/i.test(host.proxyCommand)) throw new UnresolvedHost('Requires ProxyCommand for ' + name)
+    }
     for (const doc of documents) await visit(doc, false)
+    // Do not perform DNS lookups for aliases we already know we cannot import.
+    checkRoute()
     if (/^(yes|true|always)$/i.test(String(host.extraOptions?.canonicalizehostname))) {
       host.hostName = (await native.canonicalize(host)).replace(/%/g, '%%')
       finalPass = true
     }
     if (finalPass) {
       for (const doc of documents) await visit(doc, true)
+      checkRoute()
     }
     if (!jump && !declared) throw new UnresolvedHost('No active Host declaration')
-    if (host.proxyCommand != null && !/^none$/i.test(host.proxyCommand)) throw new UnresolvedHost('Requires ProxyCommand for ' + name)
     const resolved = effectiveHostName(host).toLowerCase()
     if (resolved === '' || isWildcardPattern(resolved)) throw new UnresolvedHost('Invalid hostname for ' + name)
     host.hostName = resolved.replace(/%/g, '%%')

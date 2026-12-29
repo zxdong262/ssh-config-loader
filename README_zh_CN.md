@@ -131,7 +131,7 @@ const bookmarks = await loadAndConvertAsync({
 
 Electerm 只能转发用于认证的代理。如果 `ForwardAgent` 指定了套接字，其路径或动态环境变量必须与认证代理相同才会启用转发。暂不支持转发其他套接字。
 
-请使用可信配置。默认转换可能将单个可读私钥和证书内容嵌入书签，请避免打印转换结果。设置 `readIdentityFiles: false` 可保留路径而不读取密钥和证书文件。多个身份文件按顺序保存路径。仅保留路径时，书签可以保存一个证书路径。`loadSshConfig` 仅读取配置文件。
+请使用可信配置。默认转换可能将单个可读私钥和证书内容嵌入书签，请避免打印转换结果。设置 `readIdentityFiles: false` 可保留路径而不读取密钥和证书文件。多个身份文件按顺序保存路径。仅保留路径时，`certificateFiles` 按顺序保存所有证书路径，`certificatePath` 保存首个路径。`loadSshConfig` 仅读取配置文件。
 
 ## NPM 脚本
 
